@@ -66,7 +66,7 @@ object Utils {
         "xml","html","htm" -> "</>"
         "css" -> "#"
         "py" -> "PY"
-        "sh" -> "$_"
+        "sh" -> "\$_"
         "md" -> "MD"
         else -> "📄"
     }
