@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -31,7 +32,9 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
@@ -53,6 +56,8 @@ class MusicActivity : Activity() {
 
     data class Group(val name: String, val songs: List<Song>)
 
+    data class Playlist(val name: String, val songIds: MutableList<String>)
+
     private lateinit var listMusic: ListView
     private lateinit var boxEmpty: LinearLayout
     private lateinit var tvEmpty: TextView
@@ -73,6 +78,7 @@ class MusicActivity : Activity() {
     private lateinit var btnRepeat: ImageButton
     private lateinit var tvRepeatState: TextView
     private lateinit var btnFavSong: ImageButton
+    private lateinit var btnPlaylistAction: Button
 
     private var tab = 0 // 0 músicas, 1 álbuns, 2 artistas, 3 pastas
     private var allSongs: List<Song> = emptyList()
@@ -87,6 +93,9 @@ class MusicActivity : Activity() {
     private var seeking = false
     private var resumed = false
     private var favSongIds: MutableSet<String> = mutableSetOf()
+    private var playlists: MutableList<Playlist> = mutableListOf()
+    private var visiblePlaylists: List<Playlist> = emptyList()
+    private var currentPlaylist: Playlist? = null
 
     private val thumbCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -121,7 +130,8 @@ class MusicActivity : Activity() {
             findViewById(R.id.btnTabSongs),
             findViewById(R.id.btnTabAlbums),
             findViewById(R.id.btnTabArtists),
-            findViewById(R.id.btnTabFolders)
+            findViewById(R.id.btnTabFolders),
+            findViewById(R.id.btnTabPlaylists)
         )
         panelNow = findViewById(R.id.panelNow)
         ivNowArt = findViewById(R.id.ivNowArt)
@@ -135,8 +145,10 @@ class MusicActivity : Activity() {
         btnRepeat = findViewById(R.id.btnRepeat)
         tvRepeatState = findViewById(R.id.tvRepeatState)
         btnFavSong = findViewById(R.id.btnFavSong)
+        btnPlaylistAction = findViewById(R.id.btnPlaylistAction)
 
         favSongIds = loadFavSongs()
+        playlists = loadPlaylists()
         listMusic.adapter = MusicAdapter()
 
         findViewById<ImageButton>(R.id.btnMusicBack).setOnClickListener { onBackPressed() }
@@ -144,6 +156,21 @@ class MusicActivity : Activity() {
             button.setOnClickListener { selectTab(index) }
         }
         btnGrant.setOnClickListener { requestMusicPermission(withExplanation = true) }
+        btnPlaylistAction.setOnClickListener {
+            val playlist = currentPlaylist
+            if (playlist != null) {
+                val songs = playlistSongs(playlist)
+                if (songs.isNotEmpty()) playSongs(songs, 0)
+                else Toast.makeText(this, "Playlist vazia. Segure numa música para adicionar.", Toast.LENGTH_LONG).show()
+            } else {
+                promptPlaylistName("Nova playlist", "") { name ->
+                    playlists.add(Playlist(name, mutableListOf()))
+                    savePlaylists()
+                    refreshList()
+                    Toast.makeText(this, "Playlist criada: " + name, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
 
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -155,7 +182,14 @@ class MusicActivity : Activity() {
         })
 
         listMusic.setOnItemClickListener { _, _, position, _ ->
-            if (showingGroups) {
+            if (tab == 4 && groupSongs == null) {
+                val playlist = visiblePlaylists.getOrNull(position) ?: return@setOnItemClickListener
+                currentPlaylist = playlist
+                groupTitle = playlist.name
+                groupSongs = playlistSongs(playlist)
+                showingGroups = false
+                refreshList()
+            } else if (showingGroups) {
                 val group = visibleGroups.getOrNull(position) ?: return@setOnItemClickListener
                 groupTitle = group.name
                 groupSongs = group.songs
@@ -165,6 +199,15 @@ class MusicActivity : Activity() {
                 val song = visibleSongs.getOrNull(position) ?: return@setOnItemClickListener
                 playSong(song, position)
             }
+        }
+
+        listMusic.setOnItemLongClickListener { _, _, position, _ ->
+            if (tab == 4 && groupSongs == null) {
+                visiblePlaylists.getOrNull(position)?.let { showPlaylistMenu(it) }
+            } else if (!showingGroups) {
+                visibleSongs.getOrNull(position)?.let { showSongMenu(it) }
+            }
+            true
         }
 
         findViewById<ImageButton>(R.id.btnNowPrev).setOnClickListener { PlayerService.prev(this) }
@@ -221,7 +264,8 @@ class MusicActivity : Activity() {
         if (groupSongs != null) {
             groupSongs = null
             groupTitle = null
-            showingGroups = tab != 0
+            currentPlaylist = null
+            showingGroups = tab in 1..3
             refreshList()
         } else {
             super.onBackPressed()
@@ -345,7 +389,8 @@ class MusicActivity : Activity() {
         tab = newTab
         groupSongs = null
         groupTitle = null
-        showingGroups = tab != 0
+        currentPlaylist = null
+        showingGroups = tab in 1..3
         tabButtons.forEachIndexed { index, button -> styleTab(button, index == tab) }
         refreshList()
     }
@@ -368,21 +413,37 @@ class MusicActivity : Activity() {
                 song.album.lowercase(Locale.ROOT).contains(query)
         }
         visibleGroups = if (showingGroups) buildGroups() else emptyList()
+        visiblePlaylists = if (tab == 4 && groupSongs == null) {
+            if (query.isEmpty()) playlists.toList()
+            else playlists.filter { it.name.lowercase(Locale.ROOT).contains(query) }
+        } else emptyList()
+        btnPlaylistAction.visibility =
+            if (tab == 4) View.VISIBLE else View.GONE
+        btnPlaylistAction.text =
+            if (currentPlaylist != null) "Tocar tudo" else "Nova playlist"
 
         tvSubtitle.text = when {
             groupTitle != null -> groupTitle
             tab == 1 -> "Álbuns do aparelho"
             tab == 2 -> "Artistas do aparelho"
             tab == 3 -> "Pastas com músicas"
+            tab == 4 -> "Suas playlists"
             else -> "Suas músicas do aparelho"
         }
 
-        val count = if (showingGroups) visibleGroups.size else visibleSongs.size
+        val count = when {
+            tab == 4 && groupSongs == null -> visiblePlaylists.size
+            showingGroups -> visibleGroups.size
+            else -> visibleSongs.size
+        }
         if (loaded && count == 0) {
             boxEmpty.visibility = View.VISIBLE
             btnGrant.visibility = View.GONE
             tvEmpty.text = when {
                 query.isNotEmpty() -> "Nada encontrado para essa busca."
+                tab == 4 && currentPlaylist != null ->
+                    "Playlist vazia.\nSegure numa música, em Músicas, e escolha Adicionar à playlist."
+                tab == 4 -> "Nenhuma playlist ainda.\nToque em Nova playlist para criar a primeira."
                 allSongs.isEmpty() -> "Nenhuma música encontrada no aparelho."
                 else -> "Nada por aqui."
             }
@@ -409,19 +470,172 @@ class MusicActivity : Activity() {
     // ---------- reprodução ----------
 
     private fun playSong(song: Song, index: Int) {
+        playSongs(visibleSongs, index)
+    }
+
+    private fun playSongs(songs: List<Song>, index: Int) {
+        if (songs.isEmpty()) return
         askNotificationPermission()
-        val queue = visibleSongs.map { s ->
+        val queue = songs.map { s ->
             PlayItem(
                 uri = s.uri().toString(),
                 title = s.title,
                 subtitle = s.artist,
                 artUri = s.artUri(),
                 isRadio = false,
-                id = s.id.toString()
+                id = s.id.toString(),
+                album = s.album,
+                path = s.path
             )
         }
         PlayerService.playQueue(this, queue, index)
         updateNowPanel()
+        startActivity(Intent(this, NowPlayingActivity::class.java))
+    }
+
+    // ---------- playlists ----------
+
+    private fun playlistSongs(playlist: Playlist): List<Song> {
+        val byId = allSongs.associateBy { it.id.toString() }
+        return playlist.songIds.mapNotNull { byId[it] }
+    }
+
+    private fun loadPlaylists(): MutableList<Playlist> {
+        val raw = prefs().getString(KEY_PLAYLISTS, null) ?: return mutableListOf()
+        val list = mutableListOf<Playlist>()
+        try {
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val ids = mutableListOf<String>()
+                val idsArray = obj.optJSONArray("songIds")
+                if (idsArray != null) {
+                    for (j in 0 until idsArray.length()) ids.add(idsArray.optString(j))
+                }
+                list.add(Playlist(obj.optString("name", "Playlist"), ids))
+            }
+        } catch (e: Exception) {
+        }
+        return list
+    }
+
+    private fun savePlaylists() {
+        val array = JSONArray()
+        playlists.forEach { playlist ->
+            val ids = JSONArray()
+            playlist.songIds.forEach { ids.put(it) }
+            array.put(JSONObject().put("name", playlist.name).put("songIds", ids))
+        }
+        prefs().edit().putString(KEY_PLAYLISTS, array.toString()).apply()
+    }
+
+    private fun promptPlaylistName(title: String, initial: String, onName: (String) -> Unit) {
+        val input = EditText(this)
+        input.hint = "Nome da playlist"
+        input.setText(initial)
+        input.setSelection(initial.length)
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("Salvar") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) onName(name)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun showPlaylistMenu(playlist: Playlist) {
+        val options = arrayOf("Tocar tudo", "Renomear", "Apagar playlist")
+        AlertDialog.Builder(this)
+            .setTitle(playlist.name)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        val songs = playlistSongs(playlist)
+                        if (songs.isEmpty()) {
+                            Toast.makeText(this, "Playlist vazia.", Toast.LENGTH_SHORT).show()
+                        } else playSongs(songs, 0)
+                    }
+                    1 -> promptPlaylistName("Renomear playlist", playlist.name) { name ->
+                        val index = playlists.indexOf(playlist)
+                        if (index >= 0) {
+                            playlists[index] = Playlist(name, playlist.songIds)
+                            savePlaylists()
+                            refreshList()
+                        }
+                    }
+                    2 -> AlertDialog.Builder(this)
+                        .setTitle("Apagar playlist")
+                        .setMessage("Apagar a playlist " + playlist.name + "? As músicas continuam no aparelho.")
+                        .setPositiveButton("Apagar") { _, _ ->
+                            playlists.remove(playlist)
+                            savePlaylists()
+                            refreshList()
+                            Toast.makeText(this, "Playlist apagada", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    private fun showSongMenu(song: Song) {
+        val inPlaylist = currentPlaylist != null
+        val options = if (inPlaylist) {
+            arrayOf("Adicionar a outra playlist", "Remover desta playlist", "Favoritar")
+        } else {
+            arrayOf("Adicionar à playlist", "Favoritar")
+        }
+        AlertDialog.Builder(this)
+            .setTitle(song.title)
+            .setItems(options) { _, which ->
+                when {
+                    which == 0 -> choosePlaylistFor(song)
+                    inPlaylist && which == 1 -> {
+                        currentPlaylist?.songIds?.remove(song.id.toString())
+                        savePlaylists()
+                        groupSongs = currentPlaylist?.let { playlistSongs(it) }
+                        refreshList()
+                        Toast.makeText(this, "Removida da playlist", Toast.LENGTH_SHORT).show()
+                    }
+                    else -> {
+                        val id = song.id.toString()
+                        if (favSongIds.contains(id)) favSongIds.remove(id) else favSongIds.add(id)
+                        saveFavSongs()
+                        updateNowPanel()
+                        Toast.makeText(this, "Favoritos atualizados", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun choosePlaylistFor(song: Song) {
+        val names = playlists.map { it.name }.toMutableList()
+        names.add("Nova playlist...")
+        AlertDialog.Builder(this)
+            .setTitle("Adicionar à playlist")
+            .setItems(names.toTypedArray()) { _, which ->
+                if (which == names.lastIndex) {
+                    promptPlaylistName("Nova playlist", "") { name ->
+                        playlists.add(Playlist(name, mutableListOf(song.id.toString())))
+                        savePlaylists()
+                        Toast.makeText(this, "Adicionada a " + name, Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    val playlist = playlists[which]
+                    if (playlist.songIds.contains(song.id.toString())) {
+                        Toast.makeText(this, "Já está nessa playlist", Toast.LENGTH_SHORT).show()
+                    } else {
+                        playlist.songIds.add(song.id.toString())
+                        savePlaylists()
+                        Toast.makeText(this, "Adicionada a " + playlist.name, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .show()
     }
 
     private fun askNotificationPermission() {
@@ -559,9 +773,16 @@ class MusicActivity : Activity() {
     // ---------- adapter ----------
 
     private inner class MusicAdapter : BaseAdapter() {
-        override fun getCount(): Int = if (showingGroups) visibleGroups.size else visibleSongs.size
-        override fun getItem(position: Int): Any =
-            if (showingGroups) visibleGroups[position] else visibleSongs[position]
+        override fun getCount(): Int = when {
+            tab == 4 && groupSongs == null -> visiblePlaylists.size
+            showingGroups -> visibleGroups.size
+            else -> visibleSongs.size
+        }
+        override fun getItem(position: Int): Any = when {
+            tab == 4 && groupSongs == null -> visiblePlaylists[position]
+            showingGroups -> visibleGroups[position]
+            else -> visibleSongs[position]
+        }
         override fun getItemId(position: Int): Long = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
@@ -572,7 +793,24 @@ class MusicActivity : Activity() {
             val tvInfo = view.findViewById<TextView>(R.id.tvSongInfo)
             val tvDur = view.findViewById<TextView>(R.id.tvSongDur)
 
-            if (showingGroups) {
+            if (tab == 4 && groupSongs == null) {
+                val playlist = visiblePlaylists[position]
+                val songs = playlistSongs(playlist)
+                ivArt.setPadding(0, 0, 0, 0)
+                if (songs.isNotEmpty()) {
+                    loadArtInto(ivArt, songs.first().artUri(), 128)
+                } else {
+                    ivArt.tag = null
+                    ivArt.setImageResource(R.drawable.ic_playlist)
+                    ivArt.setPadding(10, 10, 10, 10)
+                }
+                tvTitle.text = playlist.name
+                tvTitle.setTextColor(getColor(R.color.text))
+                tvTitle.typeface = Typeface.DEFAULT_BOLD
+                tvInfo.text = if (songs.size == 1) "1 música" else songs.size.toString() + " músicas"
+                tvDur.text = ""
+                view.setBackgroundColor(0)
+            } else if (showingGroups) {
                 val group = visibleGroups[position]
                 ivArt.tag = null
                 ivArt.setImageResource(
@@ -609,5 +847,6 @@ class MusicActivity : Activity() {
     companion object {
         private const val KEY_ASKED = "asked_audio_permission"
         private const val KEY_FAV_SONGS = "fav_song_ids"
+        private const val KEY_PLAYLISTS = "playlists"
     }
 }

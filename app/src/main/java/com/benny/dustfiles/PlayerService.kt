@@ -13,11 +13,8 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
-import android.media.MediaPlayer
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
@@ -29,7 +26,15 @@ import android.os.Looper
 import android.os.PowerManager
 import android.widget.Toast
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.random.Random
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
 /**
  * Um item tocável: música local (content://, file:// ou caminho) ou
@@ -42,13 +47,16 @@ data class PlayItem(
     val subtitle: String,
     val artUri: String? = null,
     val isRadio: Boolean = false,
-    val id: String = uri
+    val id: String = uri,
+    val album: String = "",
+    val path: String = ""
+
 )
 
 /**
  * Motor de reprodução do DustMusic e da DustRadio.
  *
- * Serviço em primeiro plano com MediaPlayer do framework, notificação
+ * Serviço em primeiro plano com ExoPlayer (Media3: HLS, MP3/AAC, local), notificação
  * estilo player, MediaSession, foco de áudio, pausa ao tirar o fone e
  * travas de CPU/Wi-Fi para rádio. A API pública fica no companion object;
  * as telas leem o estado por ele, registram listener para mudanças e
@@ -119,6 +127,18 @@ class PlayerService : Service() {
         val repeatMode: Int
             get() = stateRepeat
 
+        /** Fila atual (para a tela de fila do DustMusic). */
+        val queueItems: List<PlayItem>
+            get() = serviceRef?.queueSnapshot() ?: emptyList()
+
+        /** Índice do item atual na fila, ou -1. */
+        val currentIndex: Int
+            get() = serviceRef?.indexSnapshot() ?: -1
+
+        /** Sessão de áudio do player (equalizador do sistema), ou 0. */
+        val audioSessionId: Int
+            get() = serviceRef?.sessionIdSnapshot() ?: 0
+
         /** Posição atual em ms (0 se nada carregado). Telas fazem polling. */
         fun positionMs(): Int = serviceRef?.playerPosition() ?: 0
 
@@ -133,6 +153,12 @@ class PlayerService : Service() {
             if (items.isEmpty()) return
             pendingItems = items
             pendingIndex = index.coerceIn(0, items.lastIndex)
+            // Feedback imediato: a tela já mostra "Carregando..." e o
+            // mini-player aparece antes mesmo do serviço subir.
+            stateItem = items[pendingIndex]
+            statePlaying = true
+            stateBuffering = true
+            notifyListeners()
             val intent = Intent(context, PlayerService::class.java)
                 .setAction(ACTION_PLAY_QUEUE)
             try {
@@ -143,6 +169,10 @@ class PlayerService : Service() {
                 }
             } catch (e: Exception) {
                 pendingItems = null
+                stateItem = null
+                statePlaying = false
+                stateBuffering = false
+                notifyListeners()
                 Toast.makeText(
                     context,
                     "Não consegui iniciar a reprodução.",
@@ -241,18 +271,14 @@ class PlayerService : Service() {
         }
     }
 
-    private var player: MediaPlayer? = null
-    private var prepared: Boolean = false
+    private var player: ExoPlayer? = null
     private var wantPlay: Boolean = false
     private var completed: Boolean = false
     private var queue: List<PlayItem> = emptyList()
     private var index: Int = -1
     private var consecutiveErrors: Int = 0
 
-    private lateinit var audioManager: AudioManager
     private lateinit var session: MediaSession
-    private var focusRequest: AudioFocusRequest? = null
-    private var hasFocus: Boolean = false
     private var resumeOnGain: Boolean = false
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -261,42 +287,9 @@ class PlayerService : Service() {
     private var artCacheKey: String? = null
     private var artCache: Bitmap? = null
 
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        when (change) {
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                hasFocus = true
-                try {
-                    player?.setVolume(1f, 1f)
-                } catch (e: Exception) {
-                }
-                if (resumeOnGain) {
-                    resumeOnGain = false
-                    resumePlayback()
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                hasFocus = false
-                resumeOnGain = false
-                pausePlayback()
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                hasFocus = false
-                resumeOnGain = wantPlay
-                pausePlayback()
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                try {
-                    player?.setVolume(0.2f, 0.2f)
-                } catch (e: Exception) {
-                }
-            }
-        }
-    }
-
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                resumeOnGain = false
                 pausePlayback()
             }
         }
@@ -307,7 +300,6 @@ class PlayerService : Service() {
     override fun onCreate() {
         super.onCreate()
         serviceRef = this
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         createChannel()
 
         session = MediaSession(this, "DustFilesPlayer")
@@ -383,10 +375,18 @@ class PlayerService : Service() {
             ACTION_SEEK -> seekInternal(intent.getIntExtra(EXTRA_SEEK_MS, 0))
             ACTION_SHUFFLE -> {
                 stateShuffle = !stateShuffle
+                try { player?.shuffleModeEnabled = stateShuffle } catch (e: Exception) {}
                 notifyListeners()
             }
             ACTION_REPEAT -> {
                 stateRepeat = (stateRepeat + 1) % 3
+                try {
+                    player?.repeatMode = when (stateRepeat) {
+                        1 -> Player.REPEAT_MODE_ALL
+                        2 -> Player.REPEAT_MODE_ONE
+                        else -> Player.REPEAT_MODE_OFF
+                    }
+                } catch (e: Exception) {}
                 notifyListeners()
             }
             ACTION_STOP -> stopEverything()
@@ -403,7 +403,6 @@ class PlayerService : Service() {
         } catch (e: Exception) {
         }
         releasePlayer()
-        abandonFocus()
         releaseLocks()
         try {
             session.isActive = false
@@ -422,6 +421,94 @@ class PlayerService : Service() {
 
     // ---------- Reprodução ----------
 
+    private fun ensurePlayer(): ExoPlayer {
+        player?.let { return it }
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("DustFiles/3.1 (Android)")
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(15000)
+        val exo = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(
+                    DefaultDataSource.Factory(this, httpFactory)
+                )
+            )
+            .build()
+        exo.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build(),
+            true // ExoPlayer cuida do foco de áudio (pausa/abaixa/retoma)
+        )
+        exo.setWakeMode(C.WAKE_MODE_NETWORK)
+        exo.addListener(playerListener)
+        player = exo
+        return exo
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_BUFFERING -> stateBuffering = true
+                Player.STATE_READY -> {
+                    stateBuffering = false
+                    consecutiveErrors = 0
+                }
+                Player.STATE_ENDED -> onEnded()
+                Player.STATE_IDLE -> stateBuffering = false
+            }
+            syncPlayingState()
+            refreshUi()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            syncPlayingState()
+            if (isPlaying && stateItem?.isRadio == true) acquireLocks()
+            if (!isPlaying && !wantPlay) releaseLocks()
+            refreshUi()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            wantPlay = playWhenReady
+            syncPlayingState()
+            refreshUi()
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val exo = player ?: return
+            val newIndex = exo.currentMediaItemIndex
+            if (newIndex in queue.indices) {
+                index = newIndex
+                stateItem = queue[newIndex]
+                completed = false
+            }
+            refreshUi()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            onPlayerError()
+        }
+    }
+
+    private fun syncPlayingState() {
+        val exo = player
+        statePlaying = wantPlay && exo != null &&
+            exo.playbackState != Player.STATE_ENDED &&
+            exo.playbackState != Player.STATE_IDLE
+        if (exo?.playbackState == Player.STATE_BUFFERING) stateBuffering = true
+        if (exo?.playbackState == Player.STATE_READY) stateBuffering = false
+    }
+
+    internal fun queueSnapshot(): List<PlayItem> = queue
+    internal fun indexSnapshot(): Int = index
+    internal fun sessionIdSnapshot(): Int = try {
+        player?.audioSessionId ?: 0
+    } catch (e: Exception) {
+        0
+    }
+
     private fun playAt(newIndex: Int) {
         if (queue.isEmpty()) return
         index = newIndex.coerceIn(0, queue.lastIndex)
@@ -429,119 +516,46 @@ class PlayerService : Service() {
         stateItem = item
         wantPlay = true
         completed = false
-        prepared = false
         statePlaying = true
         stateBuffering = true
+        // Notificação/mini-player na hora, antes de o stream responder.
+        refreshUi()
 
-        releasePlayer()
-        val mp = MediaPlayer()
-        player = mp
-        mp.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        val exo = ensurePlayer()
+        val mediaItems = queue.map { playItem ->
+            MediaItem.Builder()
+                .setMediaId(playItem.id)
+                .setUri(playItem.uri)
                 .build()
-        )
-        try {
-            mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-        } catch (e: Exception) {
-            // Sem WAKE_LOCK no manifest o player ainda toca com a tela ligada.
         }
-        mp.setOnPreparedListener { onPrepared() }
-        mp.setOnCompletionListener { onCompletion() }
-        mp.setOnErrorListener { _, _, _ -> onPlayerError(); true }
-        mp.setOnInfoListener { _, what, _ ->
-            when (what) {
-                MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
-                    stateBuffering = true
-                    refreshUi()
-                }
-                MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
-                    stateBuffering = false
-                    refreshUi()
-                }
-            }
-            false
+        exo.repeatMode = when (stateRepeat) {
+            1 -> Player.REPEAT_MODE_ALL
+            2 -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
         }
-
-        requestFocus()
-        try {
-            val uri = item.uri
-            when {
-                uri.startsWith("http://") || uri.startsWith("https://") ->
-                    mp.setDataSource(
-                        this,
-                        Uri.parse(uri),
-                        mapOf("User-Agent" to "DustFiles/3.0 (Android)")
-                    )
-                uri.startsWith("/") -> mp.setDataSource(uri)
-                else -> mp.setDataSource(this, Uri.parse(uri))
-            }
-            mp.prepareAsync()
-        } catch (e: Exception) {
-            onPlayerError()
-            return
-        }
+        exo.shuffleModeEnabled = stateShuffle
+        exo.setMediaItems(mediaItems, index, 0L)
+        exo.prepare()
+        exo.playWhenReady = true
+        if (item.isRadio) acquireLocks()
         refreshUi()
     }
 
-    private fun onPrepared() {
-        prepared = true
-        stateBuffering = false
-        consecutiveErrors = 0
-        if (wantPlay && hasFocus) {
-            try {
-                player?.start()
-            } catch (e: Exception) {
-            }
-            statePlaying = true
-            if (stateItem?.isRadio == true) acquireLocks()
-        } else {
-            statePlaying = wantPlay
-        }
-        refreshUi()
-    }
-
-    private fun onCompletion() {
+    private fun onEnded() {
         val item = stateItem ?: return
+        completed = true
+        wantPlay = false
+        statePlaying = false
+        stateBuffering = false
+        releaseLocks()
         if (item.isRadio) {
-            // Stream caiu/terminou: fica pausado para o usuário tentar de novo.
-            completed = true
-            wantPlay = false
-            statePlaying = false
-            stateBuffering = false
-            releaseLocks()
             Toast.makeText(
                 this,
-                "A transmissão da rádio foi interrompida.",
+                "A transmissão da rádio foi interrompida. Toque em tocar para reconectar.",
                 Toast.LENGTH_LONG
             ).show()
-            refreshUi()
-            return
         }
-        when {
-            stateRepeat == 2 -> {
-                try {
-                    player?.seekTo(0)
-                    player?.start()
-                } catch (e: Exception) {
-                }
-                statePlaying = true
-                refreshUi()
-            }
-            stateShuffle && queue.size > 1 -> playAt(randomOtherIndex())
-            index < queue.lastIndex -> playAt(index + 1)
-            stateRepeat == 1 && queue.isNotEmpty() -> playAt(0)
-            else -> {
-                // Fim da fila sem repetir: pausa mantendo o item e a notificação.
-                completed = true
-                wantPlay = false
-                statePlaying = false
-                stateBuffering = false
-                releaseLocks()
-                refreshUi()
-            }
-        }
+        refreshUi()
     }
 
     private fun onPlayerError() {
@@ -552,12 +566,19 @@ class PlayerService : Service() {
             return
         }
         if (item.isRadio) {
+            // Nunca silêncio: avisa, mantém a estação pausada na tela e
+            // no mini-player para tentar de novo ou trocar de estação.
+            completed = true
+            wantPlay = false
+            statePlaying = false
+            try { player?.playWhenReady = false } catch (e: Exception) {}
+            releaseLocks()
             Toast.makeText(
                 this,
-                "Não consegui tocar esta rádio. Verifique sua conexão e tente outra estação.",
+                "Não consegui tocar esta estação, tente outra.",
                 Toast.LENGTH_LONG
             ).show()
-            stopEverything()
+            refreshUi()
             return
         }
         consecutiveErrors++
@@ -569,7 +590,11 @@ class PlayerService : Service() {
         if (queue.size > 1 && consecutiveErrors < queue.size) {
             playAt(if (index < queue.lastIndex) index + 1 else 0)
         } else {
-            stopEverything()
+            completed = true
+            wantPlay = false
+            statePlaying = false
+            try { player?.playWhenReady = false } catch (e: Exception) {}
+            refreshUi()
         }
     }
 
@@ -581,87 +606,80 @@ class PlayerService : Service() {
     private fun pausePlayback() {
         wantPlay = false
         statePlaying = false
-        try {
-            if (prepared && player?.isPlaying == true) player?.pause()
-        } catch (e: Exception) {
-        }
+        try { player?.pause() } catch (e: Exception) {}
         releaseLocks()
         refreshUi()
     }
 
     private fun resumePlayback() {
         val item = stateItem ?: return
-        if (player == null) {
+        if (player == null || completed) {
+            // Rádio que caiu/deu erro e música que terminou: recarrega.
             if (queue.isNotEmpty()) playAt(index.coerceAtLeast(0))
             return
         }
-        if (completed && item.isRadio) {
-            // Rádio que caiu: reconecta do zero.
-            playAt(index)
-            return
-        }
-        requestFocus()
         wantPlay = true
-        if (prepared && hasFocus) {
-            try {
-                if (completed) player?.seekTo(0)
-                player?.start()
-            } catch (e: Exception) {
-            }
-            completed = false
-            if (item.isRadio) acquireLocks()
-        }
         statePlaying = true
+        try { player?.play() } catch (e: Exception) {}
+        if (item.isRadio) acquireLocks()
         refreshUi()
     }
 
     private fun doNext() {
         if (queue.isEmpty() || stateItem == null) return
-        val target = when {
-            stateShuffle && queue.size > 1 -> randomOtherIndex()
-            index < queue.lastIndex -> index + 1
-            else -> 0
+        val exo = player
+        if (exo == null || completed) {
+            playAt(if (index < queue.lastIndex) index + 1 else 0)
+            return
         }
-        playAt(target)
+        if (exo.hasNextMediaItem()) {
+            exo.seekToNextMediaItem()
+            exo.playWhenReady = true
+            wantPlay = true
+        } else {
+            playAt(0)
+        }
+        refreshUi()
     }
 
     private fun doPrev() {
         if (queue.isEmpty() || stateItem == null) return
         val item = stateItem
-        if (item != null && !item.isRadio && prepared && playerPosition() > 3000) {
+        if (item != null && !item.isRadio && playerPosition() > 3000) {
             seekInternal(0)
             if (!wantPlay) resumePlayback()
             return
         }
-        playAt(if (index > 0) index - 1 else queue.lastIndex)
+        val exo = player
+        if (exo == null || completed) {
+            playAt(if (index > 0) index - 1 else queue.lastIndex)
+            return
+        }
+        if (exo.hasPreviousMediaItem()) {
+            exo.seekToPreviousMediaItem()
+            exo.playWhenReady = true
+            wantPlay = true
+        } else {
+            playAt(queue.lastIndex)
+        }
+        refreshUi()
     }
 
     private fun seekInternal(ms: Int) {
         val item = stateItem ?: return
-        if (item.isRadio || !prepared) return
+        if (item.isRadio) return
         try {
-            player?.seekTo(ms.coerceAtLeast(0))
+            player?.seekTo(ms.coerceAtLeast(0).toLong())
             completed = false
-        } catch (e: Exception) {
-        }
+        } catch (e: Exception) {}
         updateSessionState()
         notifyListeners()
-    }
-
-    private fun randomOtherIndex(): Int {
-        if (queue.size <= 1) return index.coerceAtLeast(0)
-        var next = index
-        while (next == index) {
-            next = Random.nextInt(queue.size)
-        }
-        return next
     }
 
     private fun stopEverything() {
         wantPlay = false
         resumeOnGain = false
         releasePlayer()
-        abandonFocus()
         releaseLocks()
         queue = emptyList()
         index = -1
@@ -670,110 +688,47 @@ class PlayerService : Service() {
         stateBuffering = false
         try {
             session.isActive = false
-        } catch (e: Exception) {
-        }
+        } catch (e: Exception) {}
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
-        } catch (e: Exception) {
-        }
+        } catch (e: Exception) {}
         try {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE)
                 as NotificationManager
             manager.cancel(NOTIF_ID)
-        } catch (e: Exception) {
-        }
+        } catch (e: Exception) {}
         notifyListeners()
         stopSelf()
     }
 
     private fun releasePlayer() {
-        try {
-            player?.reset()
-        } catch (e: Exception) {
-        }
-        try {
-            player?.release()
-        } catch (e: Exception) {
-        }
+        try { player?.removeListener(playerListener) } catch (e: Exception) {}
+        try { player?.release() } catch (e: Exception) {}
         player = null
-        prepared = false
     }
 
     internal fun playerPosition(): Int {
-        if (!prepared) return 0
+        val exo = player ?: return 0
         return try {
-            player?.currentPosition ?: 0
+            exo.currentPosition.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         } catch (e: Exception) {
             0
         }
     }
 
     internal fun playerDuration(): Int {
-        if (!prepared || stateItem?.isRadio == true) return -1
+        if (stateItem?.isRadio == true) return -1
+        val exo = player ?: return -1
         return try {
-            player?.duration ?: -1
+            val duration = exo.duration
+            if (duration == C.TIME_UNSET || duration < 0) -1
+            else duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         } catch (e: Exception) {
             -1
         }
     }
 
-    // ---------- Foco de áudio e travas ----------
-
-    private fun requestFocus() {
-        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // Reusa o mesmo pedido: criar um novo a cada play empilha pedidos.
-            val request = focusRequest ?: AudioFocusRequest
-                .Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setOnAudioFocusChangeListener(focusListener)
-                .build()
-                .also { focusRequest = it }
-            audioManager.requestAudioFocus(request)
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.requestAudioFocus(
-                focusListener,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN
-            )
-        }
-        when (result) {
-            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> hasFocus = true
-            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> {
-                hasFocus = false
-                resumeOnGain = true
-            }
-            else -> {
-                hasFocus = false
-                wantPlay = false
-                statePlaying = false
-                Toast.makeText(
-                    this,
-                    "Outro app está usando o áudio agora.",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-    }
-
-    private fun abandonFocus() {
-        hasFocus = false
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-                focusRequest = null
-            } else {
-                @Suppress("DEPRECATION")
-                audioManager.abandonAudioFocus(focusListener)
-            }
-        } catch (e: Exception) {
-        }
-    }
+    // ---------- Travas (rádio com tela desligada) ----------
 
     private fun acquireLocks() {
         try {
@@ -863,7 +818,7 @@ class PlayerService : Service() {
         val openIntent = Intent(
             this,
             if (item?.isRadio == true) RadioActivity::class.java
-            else MusicActivity::class.java
+            else NowPlayingActivity::class.java
         ).addFlags(
             Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         )
@@ -1003,7 +958,7 @@ class PlayerService : Service() {
     private fun updateSessionState() {
         val state = when {
             stateBuffering && wantPlay -> PlaybackState.STATE_BUFFERING
-            statePlaying && prepared -> PlaybackState.STATE_PLAYING
+            statePlaying && player?.isPlaying == true -> PlaybackState.STATE_PLAYING
             stateItem != null -> PlaybackState.STATE_PAUSED
             else -> PlaybackState.STATE_STOPPED
         }

@@ -108,7 +108,7 @@ object MiniPlayer {
                 Intent(
                     activity,
                     if (item.isRadio) RadioActivity::class.java
-                    else MusicActivity::class.java
+                    else NowPlayingActivity::class.java
                 )
             )
         }

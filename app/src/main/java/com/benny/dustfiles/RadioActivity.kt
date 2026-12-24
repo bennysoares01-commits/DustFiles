@@ -196,7 +196,7 @@ class RadioActivity : Activity() {
         val conn = URL(urlText).openConnection() as HttpURLConnection
         conn.connectTimeout = 10000
         conn.readTimeout = 10000
-        conn.setRequestProperty("User-Agent", "DustFiles/3.0")
+        conn.setRequestProperty("User-Agent", "DustFiles/3.1")
         try {
             if (conn.responseCode !in 200..299) throw Exception("HTTP " + conn.responseCode)
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
@@ -239,6 +239,8 @@ class RadioActivity : Activity() {
                 id = s.uuid
             )
         }
+        // Feedback imediato: nunca parecer que o toque não fez nada.
+        Toast.makeText(this, "Carregando " + station.name + "...", Toast.LENGTH_SHORT).show()
         PlayerService.playQueue(this, queue, index)
         recents.removeAll { it.uuid == station.uuid }
         recents.add(0, station)
