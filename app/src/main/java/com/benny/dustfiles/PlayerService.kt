@@ -470,7 +470,8 @@ class PlayerService : Service() {
             when {
                 uri.startsWith("http://") || uri.startsWith("https://") ->
                     mp.setDataSource(
-                        uri,
+                        this,
+                        Uri.parse(uri),
                         mapOf("User-Agent" to "DustFiles/3.0 (Android)")
                     )
                 uri.startsWith("/") -> mp.setDataSource(uri)
