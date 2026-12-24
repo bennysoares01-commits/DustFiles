@@ -5,15 +5,11 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Outline
 import android.media.audiofx.AudioEffect
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Size
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.EditText
@@ -186,12 +182,26 @@ class NowPlayingActivity : Activity() {
     // ---------- capa + fundo desfocado ----------
 
     private fun loadArt(item: PlayItem) {
+        // Capa em cache aparece na hora; senão placeholder até decodificar.
+        val cached = ArtLoader.cached(item, 900)
+        if (cached != null) {
+            ivArt.setImageBitmap(cached)
+            Thread {
+                val blurred = blurBitmap(cached)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || shownItemId != item.id) return@runOnUiThread
+                    if (blurred != null) ivBackground.setImageBitmap(blurred)
+                }
+            }.start()
+            return
+        }
         ivArt.setImageResource(R.drawable.ic_album)
         ivBackground.setImageDrawable(null)
-        val artUri = item.artUri ?: return
-        if (!artUri.startsWith("content://") && !artUri.startsWith("file://")) return
         Thread {
-            val bitmap = decodeArt(Uri.parse(artUri), 900)
+            // ArtLoader: albumart via openInputStream, capa embutida e
+            // loadThumbnail da música como fallbacks (o loadThumbnail
+            // direto no albumart falhava e caía no placeholder).
+            val bitmap = ArtLoader.decode(this, item, 900)
             if (bitmap != null) {
                 val blurred = blurBitmap(bitmap)
                 runOnUiThread {
@@ -201,30 +211,6 @@ class NowPlayingActivity : Activity() {
                 }
             }
         }.start()
-    }
-
-    private fun decodeArt(uri: Uri, sizePx: Int): Bitmap? {
-        return try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null)
-            } else {
-                contentResolver.openInputStream(uri)?.use { input ->
-                    val bytes = input.readBytes()
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    var sample = 1
-                    while (bounds.outWidth / (sample * 2) >= sizePx &&
-                        bounds.outHeight / (sample * 2) >= sizePx
-                    ) sample *= 2
-                    BitmapFactory.decodeByteArray(
-                        bytes, 0, bytes.size,
-                        BitmapFactory.Options().apply { inSampleSize = sample }
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            null
-        }
     }
 
     /** Desfoque simples: reduz bem a imagem e aplica blur de caixa 2x. */

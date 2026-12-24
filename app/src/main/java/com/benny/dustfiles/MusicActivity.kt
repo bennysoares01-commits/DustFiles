@@ -7,8 +7,6 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -18,8 +16,6 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
-import android.util.LruCache
-import android.util.Size
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -52,6 +48,16 @@ class MusicActivity : Activity() {
         fun uri(): Uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
         fun artUri(): String = "content://media/external/audio/albumart/$albumId"
         fun folder(): String = File(path).parentFile?.name ?: "Pasta desconhecida"
+        fun toPlayItem(): PlayItem = PlayItem(
+            uri = uri().toString(),
+            title = title,
+            subtitle = artist,
+            artUri = artUri(),
+            isRadio = false,
+            id = id.toString(),
+            album = album,
+            path = path
+        )
     }
 
     data class Group(val name: String, val songs: List<Song>)
@@ -96,10 +102,6 @@ class MusicActivity : Activity() {
     private var playlists: MutableList<Playlist> = mutableListOf()
     private var visiblePlaylists: List<Playlist> = emptyList()
     private var currentPlaylist: Playlist? = null
-
-    private val thumbCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
-    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val pollRunnable = object : Runnable {
@@ -182,31 +184,11 @@ class MusicActivity : Activity() {
         })
 
         listMusic.setOnItemClickListener { _, _, position, _ ->
-            if (tab == 4 && groupSongs == null) {
-                val playlist = visiblePlaylists.getOrNull(position) ?: return@setOnItemClickListener
-                currentPlaylist = playlist
-                groupTitle = playlist.name
-                groupSongs = playlistSongs(playlist)
-                showingGroups = false
-                refreshList()
-            } else if (showingGroups) {
-                val group = visibleGroups.getOrNull(position) ?: return@setOnItemClickListener
-                groupTitle = group.name
-                groupSongs = group.songs
-                showingGroups = false
-                refreshList()
-            } else {
-                val song = visibleSongs.getOrNull(position) ?: return@setOnItemClickListener
-                playSong(song, position)
-            }
+            handleMusicItemClick(position)
         }
 
         listMusic.setOnItemLongClickListener { _, _, position, _ ->
-            if (tab == 4 && groupSongs == null) {
-                visiblePlaylists.getOrNull(position)?.let { showPlaylistMenu(it) }
-            } else if (!showingGroups) {
-                visibleSongs.getOrNull(position)?.let { showSongMenu(it) }
-            }
+            handleMusicItemLongClick(position)
             true
         }
 
@@ -476,18 +458,7 @@ class MusicActivity : Activity() {
     private fun playSongs(songs: List<Song>, index: Int) {
         if (songs.isEmpty()) return
         askNotificationPermission()
-        val queue = songs.map { s ->
-            PlayItem(
-                uri = s.uri().toString(),
-                title = s.title,
-                subtitle = s.artist,
-                artUri = s.artUri(),
-                isRadio = false,
-                id = s.id.toString(),
-                album = s.album,
-                path = s.path
-            )
-        }
+        val queue = songs.map { it.toPlayItem() }
         PlayerService.playQueue(this, queue, index)
         updateNowPanel()
         startActivity(Intent(this, NowPlayingActivity::class.java))
@@ -648,6 +619,35 @@ class MusicActivity : Activity() {
         }
     }
 
+    /** Clique numa linha (ListView e clique direto na linha do adapter). */
+    private fun handleMusicItemClick(position: Int) {
+        if (tab == 4 && groupSongs == null) {
+            val playlist = visiblePlaylists.getOrNull(position) ?: return
+            currentPlaylist = playlist
+            groupTitle = playlist.name
+            groupSongs = playlistSongs(playlist)
+            showingGroups = false
+            refreshList()
+        } else if (showingGroups) {
+            val group = visibleGroups.getOrNull(position) ?: return
+            groupTitle = group.name
+            groupSongs = group.songs
+            showingGroups = false
+            refreshList()
+        } else {
+            val song = visibleSongs.getOrNull(position) ?: return
+            playSong(song, position)
+        }
+    }
+
+    private fun handleMusicItemLongClick(position: Int) {
+        if (tab == 4 && groupSongs == null) {
+            visiblePlaylists.getOrNull(position)?.let { showPlaylistMenu(it) }
+        } else if (!showingGroups) {
+            visibleSongs.getOrNull(position)?.let { showSongMenu(it) }
+        }
+    }
+
     // ---------- painel tocando agora ----------
 
     private fun updateNowPanel() {
@@ -672,7 +672,7 @@ class MusicActivity : Activity() {
         btnFavSong.setImageResource(
             if (favSongIds.contains(current.id)) R.drawable.ic_star_filled else R.drawable.ic_star
         )
-        loadArtInto(ivNowArt, current.artUri, 256)
+        loadArtInto(ivNowArt, current, 256)
         updateProgress()
         handler.removeCallbacks(pollRunnable)
         if (resumed) handler.postDelayed(pollRunnable, 500)
@@ -728,46 +728,24 @@ class MusicActivity : Activity() {
 
     // ---------- capas ----------
 
-    private fun loadArtInto(imageView: ImageView, artUri: String?, sizePx: Int) {
-        imageView.setImageResource(R.drawable.ic_album)
-        if (artUri.isNullOrBlank()) return
-        val cacheKey = artUri + "@" + sizePx
-        thumbCache.get(cacheKey)?.let {
+    private fun loadArtInto(imageView: ImageView, item: PlayItem, sizePx: Int) {
+        val cacheKey = item.id + "|" + item.uri + "@" + sizePx
+        imageView.tag = cacheKey
+        ArtLoader.cached(item, sizePx)?.let {
             imageView.setImageBitmap(it)
             return
         }
-        imageView.tag = cacheKey
+        imageView.setImageResource(R.drawable.ic_album)
         Thread {
-            val bitmap = decodeArt(Uri.parse(artUri), sizePx)
+            // Mesmo caminho da tela cheia: albumart via openInputStream,
+            // capa embutida e loadThumbnail da música como fallbacks.
+            val bitmap = ArtLoader.decode(this, item, sizePx)
             if (bitmap != null) {
-                thumbCache.put(cacheKey, bitmap)
                 runOnUiThread {
                     if (imageView.tag == cacheKey) imageView.setImageBitmap(bitmap)
                 }
             }
         }.start()
-    }
-
-    private fun decodeArt(uri: Uri, sizePx: Int): Bitmap? {
-        return try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null)
-            } else {
-                contentResolver.openInputStream(uri)?.use { input ->
-                    val bytes = input.readBytes()
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    var sample = 1
-                    while (bounds.outWidth / (sample * 2) >= sizePx && bounds.outHeight / (sample * 2) >= sizePx) {
-                        sample *= 2
-                    }
-                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                }
-            }
-        } catch (e: Exception) {
-            null
-        }
     }
 
     // ---------- adapter ----------
@@ -798,7 +776,7 @@ class MusicActivity : Activity() {
                 val songs = playlistSongs(playlist)
                 ivArt.setPadding(0, 0, 0, 0)
                 if (songs.isNotEmpty()) {
-                    loadArtInto(ivArt, songs.first().artUri(), 128)
+                    loadArtInto(ivArt, songs.first().toPlayItem(), 128)
                 } else {
                     ivArt.tag = null
                     ivArt.setImageResource(R.drawable.ic_playlist)
@@ -832,13 +810,22 @@ class MusicActivity : Activity() {
                 val current = PlayerService.currentItem
                 val isCurrent = current != null && !current.isRadio && current.id == song.id.toString()
                 ivArt.setPadding(0, 0, 0, 0)
-                loadArtInto(ivArt, song.artUri(), 128)
+                loadArtInto(ivArt, song.toPlayItem(), 128)
                 tvTitle.text = song.title
                 tvTitle.setTextColor(getColor(if (isCurrent) R.color.accent else R.color.text))
                 tvTitle.typeface = if (isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 tvInfo.text = song.artist + " • " + song.album
                 tvDur.text = formatTime(song.durationMs)
                 view.setBackgroundColor(if (isCurrent) getColor(R.color.surface) else 0)
+            }
+            // Clique direto na linha (redundante com o onItemClick do
+            // ListView): garante o toque mesmo se algum filho clicável
+            // ou foco dentro da linha engolir o clique da lista.
+            // position é recapturado a cada getView (reciclagem segura).
+            view.setOnClickListener { handleMusicItemClick(position) }
+            view.setOnLongClickListener {
+                handleMusicItemLongClick(position)
+                true
             }
             return view
         }

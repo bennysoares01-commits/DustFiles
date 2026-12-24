@@ -2,7 +2,6 @@ package com.benny.dustfiles
 
 import android.app.Activity
 import android.content.Intent
-import android.net.Uri
 import android.view.View
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -58,26 +57,13 @@ object MiniPlayer {
             playPause?.contentDescription = if (playing) "Pausar" else "Tocar"
 
             // Capa só recarrega quando o item muda, não a cada aviso.
-            val artKey = item.id + "|" + (item.artUri ?: "")
+            // Mesmo caminho da tela cheia (ArtLoader, em background):
+            // albumart via openInputStream, capa embutida e
+            // loadThumbnail da música como fallbacks.
+            val artKey = item.id + "|" + item.uri + "|" + (item.artUri ?: "")
             if (art != null && artKey != loadedArtKey) {
                 loadedArtKey = artKey
-                var loaded = false
-                val artUri = item.artUri
-                if (!artUri.isNullOrEmpty() &&
-                    (artUri.startsWith("content://") ||
-                        artUri.startsWith("file://"))
-                ) {
-                    try {
-                        art.setImageURI(Uri.parse(artUri))
-                        loaded = art.drawable != null
-                    } catch (e: Exception) {
-                        loaded = false
-                    }
-                }
-                if (loaded) {
-                    art.scaleType = ImageView.ScaleType.CENTER_CROP
-                    art.setPadding(0, 0, 0, 0)
-                } else {
+                fun showPlaceholder() {
                     art.setImageResource(
                         if (item.isRadio) R.drawable.ic_radio
                         else R.drawable.ic_music
@@ -86,6 +72,28 @@ object MiniPlayer {
                     val pad = (10 * activity.resources.displayMetrics.density)
                         .toInt()
                     art.setPadding(pad, pad, pad, pad)
+                }
+                fun showBitmap(bitmap: android.graphics.Bitmap) {
+                    art.setImageBitmap(bitmap)
+                    art.scaleType = ImageView.ScaleType.CENTER_CROP
+                    art.setPadding(0, 0, 0, 0)
+                }
+                val cached = ArtLoader.cached(item, 256)
+                if (cached != null) {
+                    showBitmap(cached)
+                } else {
+                    showPlaceholder()
+                    Thread {
+                        val bitmap = ArtLoader.decode(activity, item, 256)
+                        if (bitmap != null) {
+                            activity.runOnUiThread {
+                                if (!activity.isFinishing && !activity.isDestroyed &&
+                                    loadedArtKey == artKey &&
+                                    PlayerService.currentItem?.id == item.id
+                                ) showBitmap(bitmap)
+                            }
+                        }
+                    }.start()
                 }
             }
         }

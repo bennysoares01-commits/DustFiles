@@ -17,7 +17,6 @@ import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
-import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -150,7 +149,14 @@ class PlayerService : Service() {
          * Para rádio, a fila é a lista de estações (next/prev troca de estação).
          */
         fun playQueue(context: Context, items: List<PlayItem>, index: Int) {
-            if (items.isEmpty()) return
+            if (items.isEmpty()) {
+                Toast.makeText(
+                    context,
+                    "Nada para tocar aqui.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
             pendingItems = items
             pendingIndex = index.coerceIn(0, items.lastIndex)
             // Feedback imediato: a tela já mostra "Carregando..." e o
@@ -183,19 +189,31 @@ class PlayerService : Service() {
 
         /** Alterna tocar/pausar. Sem item carregado, não faz nada. */
         fun toggle(context: Context) {
-            if (serviceRef == null || currentItem == null) return
+            if (currentItem == null) return
+            if (serviceRef == null) {
+                Toast.makeText(context, "Carregando...", Toast.LENGTH_SHORT).show()
+                return
+            }
             send(context, ACTION_TOGGLE)
         }
 
         /** Próxima da fila (com volta ao começo no fim). */
         fun next(context: Context) {
-            if (serviceRef == null || currentItem == null) return
+            if (currentItem == null) return
+            if (serviceRef == null) {
+                Toast.makeText(context, "Carregando...", Toast.LENGTH_SHORT).show()
+                return
+            }
             send(context, ACTION_NEXT)
         }
 
         /** Anterior da fila; música com mais de 3s tocados recomeça. */
         fun prev(context: Context) {
-            if (serviceRef == null || currentItem == null) return
+            if (currentItem == null) return
+            if (serviceRef == null) {
+                Toast.makeText(context, "Carregando...", Toast.LENGTH_SHORT).show()
+                return
+            }
             send(context, ACTION_PREV)
         }
 
@@ -213,7 +231,11 @@ class PlayerService : Service() {
 
         /** Pula para [ms] na música atual. Rádio ignora. */
         fun seekTo(context: Context, ms: Int) {
-            if (serviceRef == null || currentItem == null) return
+            if (currentItem == null) return
+            if (serviceRef == null) {
+                Toast.makeText(context, "Carregando...", Toast.LENGTH_SHORT).show()
+                return
+            }
             send(context, ACTION_SEEK, ms.coerceAtLeast(0))
         }
 
@@ -252,7 +274,12 @@ class PlayerService : Service() {
             try {
                 context.startService(intent)
             } catch (e: Exception) {
-                // Serviço já parado ou app em segundo plano: comando ignorado.
+                // Nunca silêncio: se o comando não chegou ao serviço, avisa.
+                Toast.makeText(
+                    context,
+                    "Não consegui falar com o player. Toque de novo.",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
 
@@ -286,6 +313,7 @@ class PlayerService : Service() {
 
     private var artCacheKey: String? = null
     private var artCache: Bitmap? = null
+    private var foregroundErrorShown: Boolean = false
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -359,9 +387,19 @@ class PlayerService : Service() {
                     queue = items
                     consecutiveErrors = 0
                     playAt(startIndex.coerceIn(0, items.lastIndex))
-                } else if (stateItem != null) {
+                } else if (stateItem != null && queue.isNotEmpty()) {
                     // Já estava tocando algo: só garante o primeiro plano.
                     updateNotification()
+                } else if (stateItem != null) {
+                    // Estado otimista sem fila (fila pendente se perdeu):
+                    // avisa e limpa, em vez de ficar "Carregando..." eterno.
+                    Toast.makeText(
+                        this,
+                        "Não consegui iniciar a reprodução. Toque de novo.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    startForegroundWith(buildNotification())
+                    stopEverything()
                 } else {
                     // startForegroundService exige startForeground rápido,
                     // mesmo quando não há nada para tocar.
@@ -424,7 +462,7 @@ class PlayerService : Service() {
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("DustFiles/3.1 (Android)")
+            .setUserAgent("DustFiles/3.2 (Android)")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(15000)
@@ -521,23 +559,39 @@ class PlayerService : Service() {
         // Notificação/mini-player na hora, antes de o stream responder.
         refreshUi()
 
-        val exo = ensurePlayer()
-        val mediaItems = queue.map { playItem ->
-            MediaItem.Builder()
-                .setMediaId(playItem.id)
-                .setUri(playItem.uri)
-                .build()
+        try {
+            val exo = ensurePlayer()
+            val mediaItems = queue.map { playItem ->
+                MediaItem.Builder()
+                    .setMediaId(playItem.id)
+                    .setUri(playItem.uri)
+                    .build()
+            }
+            exo.repeatMode = when (stateRepeat) {
+                1 -> Player.REPEAT_MODE_ALL
+                2 -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
+            }
+            exo.shuffleModeEnabled = stateShuffle
+            exo.setMediaItems(mediaItems, index, 0L)
+            exo.prepare()
+            exo.playWhenReady = true
+            if (item.isRadio) acquireLocks()
+        } catch (e: Exception) {
+            // Falha ao montar o player: avisa e fica pausado na tela,
+            // nunca "clicou e nada aconteceu".
+            completed = true
+            wantPlay = false
+            statePlaying = false
+            stateBuffering = false
+            releaseLocks()
+            Toast.makeText(
+                this,
+                if (item.isRadio) "Não consegui tocar esta estação, tente outra."
+                else "Não consegui tocar esta música.",
+                Toast.LENGTH_LONG
+            ).show()
         }
-        exo.repeatMode = when (stateRepeat) {
-            1 -> Player.REPEAT_MODE_ALL
-            2 -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
-        }
-        exo.shuffleModeEnabled = stateShuffle
-        exo.setMediaItems(mediaItems, index, 0L)
-        exo.prepare()
-        exo.playWhenReady = true
-        if (item.isRadio) acquireLocks()
         refreshUi()
     }
 
@@ -677,6 +731,7 @@ class PlayerService : Service() {
     }
 
     private fun stopEverything() {
+        foregroundErrorShown = false
         wantPlay = false
         resumeOnGain = false
         releasePlayer()
@@ -798,8 +853,16 @@ class PlayerService : Service() {
                 startForeground(NOTIF_ID, notification)
             }
         } catch (e: Exception) {
-            // Sem permissão de foreground no manifest a notificação pode
-            // falhar; o áudio continua e o erro não derruba o app.
+            // A notificação pode falhar (permissão/sistema); o áudio
+            // continua, mas avisa uma vez em vez de falhar em silêncio.
+            if (!foregroundErrorShown) {
+                foregroundErrorShown = true
+                Toast.makeText(
+                    this,
+                    "Tocando, mas não consegui mostrar a notificação do player.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -889,25 +952,17 @@ class PlayerService : Service() {
     }
 
     /**
-     * Capa do item (content:// ou file://), com cache de um item só.
-     * Sem capa utilizável, usa o ícone do app; se nem isso, sem large icon.
+     * Capa do item para notificação/sessão, pelo mesmo caminho da tela
+     * cheia (ArtLoader: albumart via openInputStream, capa embutida,
+     * loadThumbnail da música). Cache de um item só por cima do cache
+     * do ArtLoader, porque a notificação é remontada a cada atualização.
+     * Sem capa utilizável, usa o ícone do app.
      */
     private fun loadArt(item: PlayItem?): Bitmap? {
-        val key = item?.artUri ?: ""
+        val key = if (item == null) "" else
+            item.id + "|" + item.uri + "|" + (item.artUri ?: "")
         if (key == artCacheKey) return artCache
-        var bitmap: Bitmap? = null
-        val artUri = item?.artUri
-        if (!artUri.isNullOrEmpty() &&
-            (artUri.startsWith("content://") || artUri.startsWith("file://"))
-        ) {
-            bitmap = try {
-                contentResolver.openInputStream(Uri.parse(artUri))?.use { input ->
-                    BitmapFactory.decodeStream(input)
-                }
-            } catch (e: Exception) {
-                null
-            }
-        }
+        var bitmap: Bitmap? = if (item != null) ArtLoader.decode(this, item, 512) else null
         if (bitmap == null) {
             bitmap = try {
                 BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)

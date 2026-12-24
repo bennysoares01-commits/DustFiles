@@ -4,9 +4,19 @@ Gerenciador de arquivos + editor de código num app só — estilo **ZArchiver +
 nas cores azul/preto. Feito pra mexer nos bots (JS) direto do celular, sem ficar
 trocando de app.
 
-**Criador: Benny** • Versão 3.1.0
+**Criador: Benny** • Versão 3.2.0
 
 
+> **v3.2.0** — Correções do teste no aparelho: a **capa da música**
+> agora aparece na tela cheia do DustMusic (e no fundo desfocado,
+> na lista, no mini-player e na notificação, tudo pelo mesmo
+> caminho: capa do álbum, capa embutida no arquivo e miniatura do
+> sistema como reservas). Na **DustRadio**, tocar numa estação
+> sempre responde na hora ("Carregando...") e começa a tocar — o
+> clique da linha foi reforçado pra estrela de favorito não
+> engolir o toque, e qualquer falha do player agora avisa em vez
+> de ficar em silêncio.
+>
 > **v3.1.0** — **DustRadio corrigida**: motor ExoPlayer (Media3) toca
 > streams HLS (.m3u8), MP3/AAC e http (cleartext liberado só porque
 > muitas estações transmitem em http; a lista vem da API pública

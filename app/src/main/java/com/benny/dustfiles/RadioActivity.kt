@@ -196,7 +196,7 @@ class RadioActivity : Activity() {
         val conn = URL(urlText).openConnection() as HttpURLConnection
         conn.connectTimeout = 10000
         conn.readTimeout = 10000
-        conn.setRequestProperty("User-Agent", "DustFiles/3.1")
+        conn.setRequestProperty("User-Agent", "DustFiles/3.2")
         try {
             if (conn.responseCode !in 200..299) throw Exception("HTTP " + conn.responseCode)
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
@@ -228,7 +228,9 @@ class RadioActivity : Activity() {
     // ---------- reprodução / favoritos / recentes ----------
 
     private fun playStation(station: Station, index: Int) {
-        askNotificationPermission()
+        // Feedback garantido: o toast é a PRIMEIRA coisa, antes de
+        // permissão, fila ou qualquer outro caminho que possa falhar.
+        Toast.makeText(this, "Carregando " + station.name + "...", Toast.LENGTH_SHORT).show()
         val queue = visible.map { s ->
             PlayItem(
                 uri = s.url,
@@ -239,9 +241,8 @@ class RadioActivity : Activity() {
                 id = s.uuid
             )
         }
-        // Feedback imediato: nunca parecer que o toque não fez nada.
-        Toast.makeText(this, "Carregando " + station.name + "...", Toast.LENGTH_SHORT).show()
         PlayerService.playQueue(this, queue, index)
+        askNotificationPermission()
         recents.removeAll { it.uuid == station.uuid }
         recents.add(0, station)
         while (recents.size > 10) recents.removeAt(recents.lastIndex)
@@ -346,7 +347,18 @@ class RadioActivity : Activity() {
             view.setBackgroundColor(if (isCurrent) getColor(R.color.surface) else 0)
 
             btnFav.setImageResource(if (isFavorite(station)) R.drawable.ic_star_filled else R.drawable.ic_star)
+            // Estrela com clique próprio: consome o toque e não dispara
+            // o clique da linha. focusable=false + blocksDescendants no
+            // layout impedem que ela roube o foco/clique da lista.
+            btnFav.isFocusable = false
+            btnFav.isFocusableInTouchMode = false
             btnFav.setOnClickListener { toggleFavorite(station) }
+            // Clique direto na linha (redundante com o onItemClick do
+            // ListView): mesmo se o filho clicável engolir o clique da
+            // lista, tocar na estação sempre chama playStation.
+            // station/position são recapturados a cada getView, então a
+            // reciclagem nunca toca a estação errada.
+            view.setOnClickListener { playStation(station, position) }
             return view
         }
     }
