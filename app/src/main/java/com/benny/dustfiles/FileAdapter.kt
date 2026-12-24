@@ -55,7 +55,7 @@ class FileAdapter(
         val view = convertView ?: LayoutInflater.from(context)
             .inflate(R.layout.item_file, parent, false)
         val item = getItem(position)!!
-        val tvIcon = view.findViewById<TextView>(R.id.tvIcon)
+        val ivIcon = view.findViewById<ImageView>(R.id.ivIcon)
         val ivThumb = view.findViewById<ImageView>(R.id.ivThumb)
         val tvName = view.findViewById<TextView>(R.id.tvName)
         val tvInfo = view.findViewById<TextView>(R.id.tvInfo)
@@ -79,8 +79,11 @@ class FileAdapter(
 
         // ícone / miniatura
         ivThumb.visibility = View.GONE
-        tvIcon.visibility = View.VISIBLE
-        tvIcon.text = if (item.isParent) "⬆️" else Utils.iconForName(item.name, item.isDirectory)
+        ivIcon.visibility = View.VISIBLE
+        ivIcon.setImageResource(
+            if (item.isParent) R.drawable.ic_folder_parent
+            else Utils.iconResForName(item.name, item.isDirectory)
+        )
         ivThumb.tag = item.key
 
         val f = item.file
@@ -89,9 +92,9 @@ class FileAdapter(
             if (cached != null) {
                 ivThumb.setImageBitmap(cached)
                 ivThumb.visibility = View.VISIBLE
-                tvIcon.visibility = View.GONE
+                ivIcon.visibility = View.GONE
             } else if (Utils.isImageName(f.name) || Utils.isVideoName(f.name) || Utils.isApk(f)) {
-                loadThumbAsync(f, ivThumb, tvIcon)
+                loadThumbAsync(f, ivThumb, ivIcon)
             }
             if (metaCache[f.absolutePath] == null &&
                 (Utils.isImageName(f.name) || Utils.isVideoName(f.name) || Utils.isAudioName(f.name))
@@ -102,7 +105,7 @@ class FileAdapter(
         return view
     }
 
-    private fun loadThumbAsync(file: File, iv: ImageView, tv: TextView) {
+    private fun loadThumbAsync(file: File, iv: ImageView, icon: ImageView) {
         val key = file.absolutePath
         executor.execute {
             val bmp = try {
@@ -125,7 +128,7 @@ class FileAdapter(
                     if (iv.tag == key) {
                         iv.setImageBitmap(bmp)
                         iv.visibility = View.VISIBLE
-                        tv.visibility = View.GONE
+                        icon.visibility = View.GONE
                     }
                 }
             }

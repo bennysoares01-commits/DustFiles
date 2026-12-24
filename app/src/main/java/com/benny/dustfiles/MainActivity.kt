@@ -19,6 +19,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -81,18 +82,18 @@ class MainActivity : Activity() {
         tvSelected = findViewById(R.id.tvSelected)
         tvClipboard = findViewById(R.id.tvClipboard)
 
-        findViewById<Button>(R.id.btnBack).setOnClickListener { onBackPressed() }
-        findViewById<Button>(R.id.btnSearch).setOnClickListener { showSearchDialog() }
-        findViewById<Button>(R.id.btnSort).setOnClickListener { showSortDialog() }
-        findViewById<Button>(R.id.btnSelect).setOnClickListener { toggleSelectionMode() }
-        findViewById<Button>(R.id.btnMenu).setOnClickListener { showTopMenu(it) }
+        findViewById<ImageButton>(R.id.btnBack).setOnClickListener { onBackPressed() }
+        findViewById<ImageButton>(R.id.btnSearch).setOnClickListener { showSearchDialog() }
+        findViewById<ImageButton>(R.id.btnSort).setOnClickListener { showSortDialog() }
+        findViewById<ImageButton>(R.id.btnSelect).setOnClickListener { toggleSelectionMode() }
+        findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { showTopMenu(it) }
         findViewById<Button>(R.id.btnFab).setOnClickListener { showNewDialog() }
         findViewById<Button>(R.id.btnPaste).setOnClickListener { paste() }
-        findViewById<Button>(R.id.btnPasteCancel).setOnClickListener {
+        findViewById<ImageButton>(R.id.btnPasteCancel).setOnClickListener {
             clipboard = emptyList()
             updatePasteBar()
         }
-        findViewById<Button>(R.id.btnSelClose).setOnClickListener { exitSelectionMode() }
+        findViewById<ImageButton>(R.id.btnSelClose).setOnClickListener { exitSelectionMode() }
         findViewById<Button>(R.id.btnSelCopy).setOnClickListener { selectionToClipboard(cut = false) }
         findViewById<Button>(R.id.btnSelCut).setOnClickListener { selectionToClipboard(cut = true) }
         findViewById<Button>(R.id.btnSelDelete).setOnClickListener { deleteSelected() }
@@ -253,7 +254,7 @@ class MainActivity : Activity() {
     private fun blockedMessage(dir: File): String {
         val path = dir.absolutePath
         return if (path.contains("/Android/data") || path.contains("/Android/obb")) {
-            "🔒 O Android bloqueia o acesso direto a ${dir.name} " +
+            "O Android bloqueia o acesso direto a ${dir.name} " +
                 "pra outros apps (proteção do sistema).\n\n" +
                 "Isso acontece no ZArchiver também. As pastas em Android/media " +
                 "(ex.: com.whatsapp) abrem normal."
@@ -977,7 +978,7 @@ class MainActivity : Activity() {
             toast("Dentro do zip não dá pra criar — extraia primeiro")
             return
         }
-        showBottomMenu("Criar em ${currentDir.name}", listOf("📁 Nova pasta", "📄 Novo arquivo")) {
+        showBottomMenu("Criar em ${currentDir.name}", listOf("Nova pasta", "Novo arquivo")) {
             createNew(folder = it.contains("pasta"))
         }
     }
@@ -1055,7 +1056,7 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 searching = true
-                tvTitle.text = "🔍 \"$query\""
+                tvTitle.text = "Busca: \"$query\""
                 tvPath.text = "em ${base.absolutePath} (${results.size} resultados)"
                 items = results.map { f ->
                     FileItem(
@@ -1080,7 +1081,7 @@ class MainActivity : Activity() {
             it.name.substringAfterLast('/').lowercase(Locale.ROOT).contains(q)
         }.take(500)
         searching = true
-        tvTitle.text = "🔍 \"$query\""
+        tvTitle.text = "Busca: \"$query\""
         tvPath.text = "dentro de ${zipFile!!.name} (${results.size} resultados)"
         items = results.map { e ->
             FileItem(
@@ -1132,7 +1133,7 @@ class MainActivity : Activity() {
             val (ok, msg) = ZipUtils.test(file)
             runOnUiThread {
                 AlertDialog.Builder(this)
-                    .setTitle(if (ok) "✅ Teste do zip" else "❌ Teste do zip")
+                    .setTitle(if (ok) "Teste do zip: OK" else "Teste do zip: falhou")
                     .setMessage(msg)
                     .setPositiveButton("Fechar", null)
                     .show()
@@ -1175,7 +1176,7 @@ class MainActivity : Activity() {
             .setTitle(dir.absolutePath)
             .setView(list)
             .setPositiveButton("Extrair aqui") { _, _ -> onPick(dir) }
-            .setNeutralButton("⬆ Subir", null)
+            .setNeutralButton("Subir", null)
             .setNegativeButton("Cancelar", null)
             .create()
 
@@ -1183,8 +1184,8 @@ class MainActivity : Activity() {
             dialog.setTitle(dir.absolutePath)
             val subdirs = (dir.listFiles()?.filter { it.isDirectory } ?: emptyList())
                 .sortedBy { it.name.lowercase(Locale.ROOT) }
-            val names = subdirs.map { "📁 ${it.name}" } +
-                listOf("✏️ Digitar caminho...")
+            val names = subdirs.map { it.name } +
+                listOf("Digitar caminho...")
             list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, names)
             list.setOnItemClickListener { _, _, pos, _ ->
                 if (pos < subdirs.size) {

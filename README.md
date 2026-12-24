@@ -1,10 +1,17 @@
-# 📁 DustFiles
+# DustFiles
 
 Gerenciador de arquivos + editor de código num app só — estilo **ZArchiver + Acode**,
 nas cores azul/preto. Feito pra mexer nos bots (JS) direto do celular, sem ficar
 trocando de app.
 
-**Criador: Benny** • Versão 2.0.0
+**Criador: Benny** • Versão 2.1.0
+
+
+> **v2.1.0** — ícones profissionais desenhados (vetoriais próprios, sem emoji):
+> arquivo `.js` e genérico em documento branco com dobra, igual à referência;
+> `.json` com `</>`; pasta laranja mantida; ícones próprios pra imagem, vídeo,
+> áudio, zip, APK, PDF, texto e código. Botões das barras também viraram
+> ícones desenhados. Nenhum emoji no app inteiro.
 
 ## O que ele faz
 
@@ -12,7 +19,7 @@ trocando de app.
 - Lista densa: ícone/miniatura, nome, **data** embaixo, à direita **`<DIR>`** pra pasta
   e o **tamanho (KB/MB/GB)** pra arquivo; item **`..`** pra voltar
 - Título = nome da pasta, subtítulo = caminho (`/storage/emulated/0/...`)
-- Topo: voltar, 🔍 buscar, ordenar, ☑ selecionar vários, ⋮ menu
+- Topo: voltar, buscar, ordenar, selecionar vários, menu
 - **Barra inferior de status**: `Tipo: Pasta • Livre: X GB / Y GB` e
   `Pasta: nome • Tamanho: ...` (tamanho calculado em segundo plano)
 - Botão flutuante **+** azul pra novo arquivo/pasta
@@ -37,9 +44,9 @@ trocando de app.
   ou com outro app
 
 ### Editor (estilo Acode, azul/preto)
-- **Abas** de vários arquivos abertos (JS/XML/etc, ✕ pra fechar, aba ativa com linha
+- **Abas** de vários arquivos abertos (JS/XML/etc,  pra fechar, aba ativa com linha
   azul embaixo), cada uma guardando texto, posição e modificado
-- Topo: ☰ menu, nome do arquivo, caminho embaixo, ✎ renomear, ▶ executar
+- Topo:  menu, nome do arquivo, caminho embaixo,  renomear, ▶ executar
   (avisa honestamente que executar vem no app de rodar bots; abre o Termux se tiver),
   ⋮ menu
 - **Números de linha**, **guias de indentação** verticais discretas, **cores de
@@ -60,11 +67,11 @@ trocando de app.
 2. Suba **todo o conteúdo desta pasta** (`DustFiles/`) pra raiz do repositório —
    pelo site do GitHub: **Add file → Upload files**, arraste os arquivos e pastas
    (incluindo a pasta oculta `.github`, senão não compila sozinho).
-   > ⚠️ Não suba a pasta de sessão de nenhum bot (`QrCode/`, `qrCod/`) pra repositório
+   >  Não suba a pasta de sessão de nenhum bot (`QrCode/`, `qrCod/`) pra repositório
    > nenhum, nem privado. Este projeto não tem sessão nenhuma dentro.
 3. Ao terminar o upload (push na branch `main`), o **GitHub Actions compila sozinho**.
    Pra compilar na mão: aba **Actions → Build DustFiles APK → Run workflow**.
-4. Quando ficar verde ✅, clique na execução e baixe o artefato **DustFiles-APK**
+4. Quando ficar verde , clique na execução e baixe o artefato **DustFiles-APK**
    (vem um `.zip` com o `app-debug.apk` dentro).
 5. No celular, extraia e instale o `app-debug.apk`. O Android vai avisar que é de
    "fontes desconhecidas" — permita instalar daquele app (normal pra APK fora da Play Store).

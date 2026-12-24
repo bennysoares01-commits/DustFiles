@@ -20,16 +20,15 @@
             android:paddingEnd="2dp"
             android:paddingBottom="6dp">
 
-            <Button
+            <ImageButton
                 android:id="@+id/btnBack"
-                style="?android:attr/borderlessButtonStyle"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:layout_width="44dp"
                 android:layout_height="48dp"
-                android:minWidth="0dp"
-                android:padding="0dp"
-                android:text="←"
-                android:textColor="@color/text"
-                android:textSize="22sp" />
+                android:contentDescription="@null"
+                android:padding="11dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_back" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -58,48 +57,45 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <Button
+            <ImageButton
                 android:id="@+id/btnSearch"
-                style="?android:attr/borderlessButtonStyle"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:layout_width="44dp"
                 android:layout_height="48dp"
-                android:minWidth="0dp"
-                android:padding="0dp"
-                android:text="🔍"
-                android:textSize="18sp" />
+                android:contentDescription="@null"
+                android:padding="11dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_search" />
 
-            <Button
+            <ImageButton
                 android:id="@+id/btnSort"
-                style="?android:attr/borderlessButtonStyle"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:layout_width="44dp"
                 android:layout_height="48dp"
-                android:minWidth="0dp"
-                android:padding="0dp"
-                android:text="☰⇅"
-                android:textColor="@color/text"
-                android:textSize="15sp" />
+                android:contentDescription="@null"
+                android:padding="11dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_sort" />
 
-            <Button
+            <ImageButton
                 android:id="@+id/btnSelect"
-                style="?android:attr/borderlessButtonStyle"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:layout_width="44dp"
                 android:layout_height="48dp"
-                android:minWidth="0dp"
-                android:padding="0dp"
-                android:text="☑"
-                android:textColor="@color/text"
-                android:textSize="20sp" />
+                android:contentDescription="@null"
+                android:padding="11dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_select" />
 
-            <Button
+            <ImageButton
                 android:id="@+id/btnMenu"
-                style="?android:attr/borderlessButtonStyle"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:layout_width="44dp"
                 android:layout_height="48dp"
-                android:minWidth="0dp"
-                android:padding="0dp"
-                android:text="⋮"
-                android:textColor="@color/text"
-                android:textSize="22sp" />
+                android:contentDescription="@null"
+                android:padding="11dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_menu_vertical" />
         </LinearLayout>
 
         <LinearLayout
@@ -158,13 +154,15 @@
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF" />
 
-            <Button
+            <ImageButton
                 android:id="@+id/btnSelClose"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="✕"
-                android:textColor="#FFFFFF" />
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:contentDescription="@null"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_close" />
         </LinearLayout>
 
         <LinearLayout
@@ -193,18 +191,22 @@
                 style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="📋 Colar aqui"
+                android:drawableStart="@drawable/ic_paste"
+                android:drawablePadding="6dp"
+                android:text="Colar aqui"
                 android:textAllCaps="false"
                 android:textColor="@color/accent"
                 android:textStyle="bold" />
 
-            <Button
+            <ImageButton
                 android:id="@+id/btnPasteCancel"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="✕"
-                android:textColor="@color/muted" />
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:contentDescription="@null"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_close" />
         </LinearLayout>
 
         <TextView

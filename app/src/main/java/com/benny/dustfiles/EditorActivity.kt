@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -83,18 +84,18 @@ class EditorActivity : Activity() {
         symbolsScroll = findViewById(R.id.symbolsScroll)
         btnScrollFab = findViewById(R.id.btnScrollFab)
 
-        findViewById<Button>(R.id.btnDrawer).setOnClickListener { showDrawerMenu(it) }
-        findViewById<Button>(R.id.btnRename).setOnClickListener { renameCurrent() }
-        findViewById<Button>(R.id.btnPlay).setOnClickListener { playCurrent() }
-        findViewById<Button>(R.id.btnEditorMenu).setOnClickListener { showEditorMenu(it) }
-        findViewById<Button>(R.id.btnMoreTools).setOnClickListener { showToolsMenu(it) }
-        findViewById<Button>(R.id.btnToolsMenu).setOnClickListener { showToolsMenu(it) }
-        findViewById<Button>(R.id.btnTab).setOnClickListener { insertTab() }
+        findViewById<ImageButton>(R.id.btnDrawer).setOnClickListener { showDrawerMenu(it) }
+        findViewById<ImageButton>(R.id.btnRename).setOnClickListener { renameCurrent() }
+        findViewById<ImageButton>(R.id.btnPlay).setOnClickListener { playCurrent() }
+        findViewById<ImageButton>(R.id.btnEditorMenu).setOnClickListener { showEditorMenu(it) }
+        findViewById<ImageButton>(R.id.btnMoreTools).setOnClickListener { showToolsMenu(it) }
+        findViewById<ImageButton>(R.id.btnToolsMenu).setOnClickListener { showToolsMenu(it) }
+        findViewById<ImageButton>(R.id.btnTab).setOnClickListener { insertTab() }
         findViewById<Button>(R.id.btnShift).setOnClickListener { toggleSymbols() }
-        findViewById<Button>(R.id.btnUndo).setOnClickListener { undo() }
-        findViewById<Button>(R.id.btnRedo).setOnClickListener { redo() }
-        findViewById<Button>(R.id.btnFind).setOnClickListener { showFindDialog() }
-        findViewById<Button>(R.id.btnSave).setOnClickListener { save() }
+        findViewById<ImageButton>(R.id.btnUndo).setOnClickListener { undo() }
+        findViewById<ImageButton>(R.id.btnRedo).setOnClickListener { redo() }
+        findViewById<ImageButton>(R.id.btnFind).setOnClickListener { showFindDialog() }
+        findViewById<ImageButton>(R.id.btnSave).setOnClickListener { save() }
         btnScrollFab.setOnClickListener { scrollFab() }
         buildSymbolsBar()
 
@@ -395,7 +396,7 @@ class EditorActivity : Activity() {
             t.lastSnapshot = t.text
             updateTitle()
             renderTabs()
-            toast("💾 Salvo ${dest.name} (${Utils.formatSize(dest.length())})")
+            toast("Salvo ${dest.name} (${Utils.formatSize(dest.length())})")
         } catch (e: Exception) {
             toast("Erro ao salvar: ${e.message}")
         }
@@ -576,7 +577,7 @@ class EditorActivity : Activity() {
         val dialog = AlertDialog.Builder(this)
             .setTitle(dir.absolutePath)
             .setView(list)
-            .setNeutralButton("⬆ Subir", null)
+            .setNeutralButton("Subir", null)
             .setNegativeButton("Cancelar", null)
             .create()
 
@@ -589,7 +590,7 @@ class EditorActivity : Activity() {
                         .thenBy { it.name.lowercase(Locale.ROOT) }
                 )
             val names = children.map {
-                if (it.isDirectory) "📁 ${it.name}" else "${Utils.tabIcon(it.name)} ${it.name}"
+                if (it.isDirectory) it.name else "${Utils.tabIcon(it.name)} ${it.name}"
             }
             list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, names)
             list.setOnItemClickListener { _, _, pos, _ ->

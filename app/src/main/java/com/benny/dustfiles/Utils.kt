@@ -68,33 +68,29 @@ object Utils {
         "py" -> "PY"
         "sh" -> "\$_"
         "md" -> "MD"
-        else -> "📄"
-    }
-    fun iconForName(name: String, isDir: Boolean): String {
-        if (isDir) return "📁"
-        val tmp = File(name)
-        return iconFor(tmp)
+        "txt","log" -> "TXT"
+        else -> extOf(name).uppercase(Locale.ROOT).take(4).ifEmpty { "TXT" }
     }
 
-    fun iconFor(file: File): String {
-        if (file.isDirectory) return "📁"
-        return when (extension(file)) {
-            "js", "mjs", "cjs", "ts", "tsx", "jsx" -> "🟨"
-            "json" -> "🧩"
-            "md", "txt", "log" -> "📄"
-            "html", "htm" -> "🌐"
-            "css" -> "🎨"
-            "py" -> "🐍"
-            "sh", "bat" -> "⌨️"
-            "zip", "rar", "7z", "tar", "gz", "xz" -> "🗜️"
-            "apk" -> "🤖"
-            "jpg", "jpeg", "png", "gif", "webp", "bmp", "svg" -> "🖼️"
-            "mp4", "mkv", "avi", "mov", "webm" -> "🎬"
-            "mp3", "ogg", "wav", "m4a", "flac", "opus" -> "🎵"
-            "pdf" -> "📕"
-            "doc", "docx" -> "📘"
-            "xls", "xlsx", "csv" -> "📗"
-            else -> "📄"
+    /** Icone vetorial profissional por tipo (sem emoji). */
+    fun iconResForName(name: String, isDir: Boolean): Int {
+        if (isDir) return R.drawable.ic_folder
+        return when (extOf(name)) {
+            "js", "mjs", "cjs", "ts", "tsx", "jsx" -> R.drawable.ic_file_js
+            "json" -> R.drawable.ic_file_json
+            "md" -> R.drawable.ic_file_md
+            "txt", "log" -> R.drawable.ic_file_txt
+            "html", "htm", "css", "py", "sh", "bat", "xml", "yml", "yaml",
+            "kt", "kts", "java", "gradle", "properties", "php", "rb", "go",
+            "rs", "c", "cpp", "h", "ini", "cfg", "conf", "toml", "sql", "ps1"
+                -> R.drawable.ic_file_code
+            "zip", "rar", "7z", "tar", "gz", "xz", "jar" -> R.drawable.ic_file_zip
+            "apk" -> R.drawable.ic_file_apk
+            "jpg", "jpeg", "png", "gif", "webp", "bmp", "svg" -> R.drawable.ic_file_image
+            "mp4", "mkv", "avi", "mov", "webm", "3gp" -> R.drawable.ic_file_video
+            "mp3", "ogg", "wav", "m4a", "flac", "opus", "aac" -> R.drawable.ic_file_audio
+            "pdf" -> R.drawable.ic_file_pdf
+            else -> R.drawable.ic_file
         }
     }
 
