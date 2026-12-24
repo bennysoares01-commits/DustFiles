@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.AttributeSet
 import android.widget.EditText
 
@@ -32,6 +34,14 @@ class CodeEditText @JvmOverloads constructor(
     }
     private val rect = Rect()
     private var gutterWidth = 0
+
+    // Cache de offsets de início de cada linha lógica (depois de cada '\n').
+    // Reconstruído preguiçosamente no próximo draw depois de uma edição:
+    // O(n) uma vez por edição, nunca por frame. Sem isso, desenhar o número
+    // da linha no fim de arquivo gigante contava '\n' desde o início pra
+    // cada linha visível, a cada frame — era o travamento no final.
+    private var lineStarts: IntArray? = null
+    private var lineStartsDirty = true
     var wrapLines = false
         private set
 
@@ -40,6 +50,52 @@ class CodeEditText @JvmOverloads constructor(
         setHorizontallyScrolling(true)
         isHorizontalScrollBarEnabled = true
         isVerticalScrollBarEnabled = true
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                lineStartsDirty = true
+            }
+        })
+    }
+
+    /** Linha lógica (1-based) do offset, por busca binária no cache. */
+    fun logicalLineForOffset(offset: Int): Int {
+        ensureLineStarts()
+        val starts = lineStarts ?: return 1
+        var lo = 0
+        var hi = starts.size - 1
+        var ans = 0
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            if (starts[mid] <= offset) {
+                ans = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return ans + 1
+    }
+
+    private fun ensureLineStarts() {
+        if (!lineStartsDirty && lineStarts != null) return
+        val t = text
+        if (t == null) {
+            lineStarts = intArrayOf(0)
+            lineStartsDirty = false
+            return
+        }
+        var count = 1
+        for (i in 0 until t.length) if (t[i] == '\n') count++
+        val arr = IntArray(count)
+        arr[0] = 0
+        var idx = 1
+        for (i in 0 until t.length) {
+            if (t[i] == '\n' && idx < count) arr[idx++] = i + 1
+        }
+        lineStarts = arr
+        lineStartsDirty = false
     }
 
     fun setWrap(wrap: Boolean) {
@@ -98,11 +154,9 @@ class CodeEditText @JvmOverloads constructor(
             val lastLine = layout.getLineForVertical(scrollY + height)
             var lastNumberShown = -1
             for (i in firstLine..minOf(lastLine, totalLines - 1)) {
-                // com wrap, só mostra o número na primeira linha visual do parágrafo
-                val logical = if ((text?.length ?: 0) > 200_000) i + 1 else text?.let { t ->
-                    val start = layout.getLineStart(i)
-                    t.subSequence(0, start.coerceAtMost(t.length)).count { it == '\n' } + 1
-                } ?: (i + 1)
+                // com wrap, só mostra o número na primeira linha visual do parágrafo;
+                // linha lógica vem do cache (busca binária), sem contar desde o início
+                val logical = logicalLineForOffset(layout.getLineStart(i))
                 if (logical == lastNumberShown) continue
                 lastNumberShown = logical
                 val baseline = getLineBounds(i, rect)

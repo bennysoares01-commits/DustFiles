@@ -67,6 +67,17 @@ class MainActivity : Activity() {
     private var lastBackTime = 0L
     private var statusToken = 0
 
+    // sobe o FAB quando o mini-player está visível, pra não cobrir os controles
+    private val fabMarginListener: () -> Unit = {
+        runOnUiThread {
+            val fab = findViewById<Button>(R.id.btnFab)
+            val params = fab.layoutParams as ViewGroup.MarginLayoutParams
+            val marginDp = if (PlayerService.currentItem != null) 128 else 64
+            params.bottomMargin = (marginDp * resources.displayMetrics.density).toInt()
+            fab.layoutParams = params
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -83,6 +94,15 @@ class MainActivity : Activity() {
         tvClipboard = findViewById(R.id.tvClipboard)
 
         findViewById<ImageButton>(R.id.btnBack).setOnClickListener { onBackPressed() }
+        findViewById<ImageButton>(R.id.btnMusic).setOnClickListener {
+            startActivity(Intent(this, MusicActivity::class.java))
+        }
+        findViewById<ImageButton>(R.id.btnRadio).setOnClickListener {
+            startActivity(Intent(this, RadioActivity::class.java))
+        }
+        MiniPlayer.bind(this)
+        PlayerService.addListener(fabMarginListener)
+        fabMarginListener()
         findViewById<ImageButton>(R.id.btnSearch).setOnClickListener { showSearchDialog() }
         findViewById<ImageButton>(R.id.btnSort).setOnClickListener { showSortDialog() }
         findViewById<ImageButton>(R.id.btnSelect).setOnClickListener { toggleSelectionMode() }
@@ -120,6 +140,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (!searching && zipFile == null) loadDirectory(currentDir, keepScroll = true)
+    }
+
+    override fun onDestroy() {
+        PlayerService.removeListener(fabMarginListener)
+        super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")

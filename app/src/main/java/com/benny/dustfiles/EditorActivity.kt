@@ -30,7 +30,12 @@ class EditorActivity : Activity() {
     companion object {
         const val EXTRA_PATH = "path"
         const val EXTRA_READONLY_ZIP = "readonly_zip"
-        private const val HIGHLIGHT_LIMIT = 500 * 1024
+        // Até este tamanho, destaque completo (comportamento de sempre).
+        // Acima, destaca só a faixa visível (+ margem) — sem teto: arquivo
+        // gigante abre destacando só o começo e colore conforme rola.
+        // (Antes, acima de 500 KB o destaque desligava de vez.)
+        private const val FULL_HIGHLIGHT_LIMIT = 60 * 1024
+        private const val UNDO_STACK_MAX_CHARS = 2 * 1024 * 1024
     }
 
     /** Uma aba aberta: guarda texto, posição, modificado e histórico próprios. */
@@ -69,6 +74,7 @@ class EditorActivity : Activity() {
     private var switchingTab = false
     private val handler = Handler(Looper.getMainLooper())
     private var highlightRunnable: Runnable? = null
+    private var scrollHighlightRunnable: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -120,7 +126,10 @@ class EditorActivity : Activity() {
             updatePosition()
             false
         }
-        editor.viewTreeObserver.addOnScrollChangedListener { updateFabIcon() }
+        editor.viewTreeObserver.addOnScrollChangedListener {
+            updateFabIcon()
+            scheduleScrollHighlight()
+        }
 
         val path = intent.getStringExtra(EXTRA_PATH)
         if (path == null) {
@@ -180,7 +189,11 @@ class EditorActivity : Activity() {
         val selStart = t.selStart.coerceIn(0, t.text.length)
         val selEnd = t.selEnd.coerceIn(selStart, t.text.length)
         editor.setSelection(selStart, selEnd)
-        editor.post { editor.scrollTo(editor.scrollX, t.scrollY) }
+        editor.post {
+            editor.scrollTo(editor.scrollX, t.scrollY)
+            // arquivo grande: colore a faixa onde a aba reabriu
+            if (t.text.length > FULL_HIGHLIGHT_LIMIT) scheduleHighlight()
+        }
         switchingTab = false
         updateTitle()
         renderTabs()
@@ -277,32 +290,69 @@ class EditorActivity : Activity() {
     }
 
     private fun updatePosition() {
-        val text = editor.text?.toString() ?: ""
-        val sel = editor.selectionStart.coerceIn(0, text.length)
-        val line = text.substring(0, sel).count { it == '\n' } + 1
-        val col = sel - text.lastIndexOf('\n', sel - 1)
+        val editable = editor.text ?: return
+        val sel = editor.selectionStart.coerceIn(0, editable.length)
+        // linha lógica pelo cache do CodeEditText (busca binária), sem
+        // copiar/contar o texto inteiro a cada tecla; coluna varre pra
+        // trás só até o começo da linha atual
+        val line = editor.logicalLineForOffset(sel)
+        var col = 1
+        var i = sel - 1
+        while (i >= 0 && editable[i] != '\n') {
+            col++
+            i--
+        }
         tvPos.text = "Ln $line, Col $col"
     }
 
     // ---------- destaque de sintaxe ----------
 
     private fun scheduleHighlight(immediate: Boolean = false) {
-        val editable = editor.text ?: return
-        if (editable.length > HIGHLIGHT_LIMIT) return
+        editor.text ?: return
         highlightRunnable?.let { handler.removeCallbacks(it) }
         val runnable = Runnable {
             val e = editor.text ?: return@Runnable
             val selStart = editor.selectionStart
             val selEnd = editor.selectionEnd
+            val isJson = Utils.extension(tab?.file ?: File("")) == "json"
             applyingHistory = true
-            Highlighter.highlight(e, Utils.extension(tab?.file ?: File("")) == "json")
+            if (e.length <= FULL_HIGHLIGHT_LIMIT) {
+                Highlighter.highlight(e, isJson)
+            } else {
+                // arquivo grande: só a faixa visível + margem de 40 linhas
+                val layout = editor.layout
+                if (layout == null) {
+                    // abertura, layout ainda não existe: só o começo
+                    Highlighter.highlightRange(e, isJson, 0, minOf(e.length, 30_000))
+                } else {
+                    val first = layout.getLineForVertical(editor.scrollY)
+                    val last = layout.getLineForVertical(editor.scrollY + editor.height)
+                    val fromLine = (first - 40).coerceAtLeast(0)
+                    val toLine = (last + 40).coerceAtMost(layout.lineCount - 1)
+                    Highlighter.highlightRange(
+                        e, isJson,
+                        layout.getLineStart(fromLine),
+                        layout.getLineEnd(toLine)
+                    )
+                }
+            }
             applyingHistory = false
             if (selStart in 0..e.length && selEnd in 0..e.length) {
                 editor.setSelection(selStart, selEnd)
             }
         }
         highlightRunnable = runnable
-        if (immediate) runnable.run() else handler.postDelayed(runnable, 400)
+        if (immediate) runnable.run() else handler.postDelayed(runnable, 300)
+    }
+
+    /** Ao rolar arquivo grande, colore a faixa nova (com debounce). */
+    private fun scheduleScrollHighlight() {
+        val length = editor.text?.length ?: return
+        if (length <= FULL_HIGHLIGHT_LIMIT) return
+        scrollHighlightRunnable?.let { handler.removeCallbacks(it) }
+        val runnable = Runnable { scheduleHighlight(immediate = true) }
+        scrollHighlightRunnable = runnable
+        handler.postDelayed(runnable, 250)
     }
 
     // ---------- desfazer / refazer ----------
@@ -310,11 +360,19 @@ class EditorActivity : Activity() {
     private fun snapshotIfNeeded() {
         val t = tab ?: return
         val now = System.currentTimeMillis()
+        // checa o tempo ANTES de copiar o texto: copiar arquivo gigante a
+        // cada tecla era parte do travamento. Snapshot no máximo a cada 1,5 s.
+        if (now - t.lastSnapshotTime <= 1_500) return
         val current = editor.text?.toString() ?: return
-        if (current.length > HIGHLIGHT_LIMIT) return
-        if (now - t.lastSnapshotTime > 800 && current != t.lastSnapshot) {
+        if (current != t.lastSnapshot) {
             t.undoStack.addLast(t.lastSnapshot)
-            if (t.undoStack.size > 50) t.undoStack.removeFirst()
+            // teto da pilha: no máximo 50 passos e ~2 MB somados
+            var total = t.undoStack.sumOf { it.length }
+            while (t.undoStack.size > 1 &&
+                (t.undoStack.size > 50 || total > UNDO_STACK_MAX_CHARS)
+            ) {
+                total -= t.undoStack.removeFirst().length
+            }
             t.redoStack.clear()
             t.lastSnapshot = current
             t.lastSnapshotTime = now

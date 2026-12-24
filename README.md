@@ -4,9 +4,15 @@ Gerenciador de arquivos + editor de código num app só — estilo **ZArchiver +
 nas cores azul/preto. Feito pra mexer nos bots (JS) direto do celular, sem ficar
 trocando de app.
 
-**Criador: Benny** • Versão 2.1.0
+**Criador: Benny** • Versão 3.0.0
 
 
+> **v3.0.0** — **DustRadio** (rádios do Brasil online), **DustMusic**
+> (músicas do aparelho em player próprio), notificação de reprodução com
+> controles e botão X pra fechar, mini-player dentro do app, logo nova
+> (pasta neon com DF e `</>`) e editor rápido em código gigante (destaque
+> só da faixa visível, sem travar no final do arquivo).
+>
 > **v2.1.0** — ícones profissionais desenhados (vetoriais próprios, sem emoji):
 > arquivo `.js` e genérico em documento branco com dobra, igual à referência;
 > `.json` com `</>`; pasta laranja mantida; ícones próprios pra imagem, vídeo,
@@ -57,8 +63,32 @@ trocando de app.
 - Botão flutuante redondo pra rolar pro fim/início do arquivo
 - Salvar, salvar como, ● modificado, confirma sair sem salvar (por aba e ao sair),
   buscar próximo, ir pra linha, linha/coluna do cursor
-- Arquivo acima de 2 MB pede confirmação; acima de ~500 KB o destaque de sintaxe
-  desliga sozinho pra não travar
+- Arquivo acima de 2 MB pede confirmação
+- **Código gigante sem travar**: acima de ~60 KB o destaque de sintaxe colore
+  só a faixa visível (e colore conforme você rola), os números de linha vêm de
+  um cache com busca binária e o desfazer é agrupado — dá pra abrir e rolar
+  arquivo de milhares de linhas sem engasgar no final. Limitação: um comentário
+  `/* ... */` gigante que começa muito antes da tela pode colorir errado até
+  você rolar perto do início dele
+
+### DustRadio (rádio online)
+- Rádios do **Brasil** pela fonte pública **Radio Browser** — precisa de
+  **internet**; buscar por nome/cidade e tocar pra ouvir
+- Toca em segundo plano: dá pra voltar pros arquivos e continuar ouvindo
+
+### DustMusic (músicas do aparelho)
+- Player das músicas locais do celular, estilo player de música: lista,
+  tocar/pausar, próxima/anterior e capa quando o arquivo tem capa embutida
+
+### Reprodução (DustRadio + DustMusic)
+- **Notificação** com controles (tocar/pausar, próxima/anterior) e **X** pra
+  fechar o player de vez
+- **Mini-player** dentro do app enquanto você navega nos arquivos
+- Permissões novas, explicadas: **internet** e **estado da rede** (streams da
+  DustRadio), **serviço em primeiro plano de mídia** + **wake lock** (continuar
+  tocando com a tela apagada), **notificações** (controles na notificação) e
+  **áudio do aparelho** (lista da DustMusic no Android 13+). Sem conceder
+  notificação, a música toca igual, só sem os controles na barra
 
 ## Como gerar o APK pelo GitHub (sem PC)
 
@@ -85,13 +115,18 @@ Se pular sem querer, feche e abra o app de novo que ele pede outra vez.
 Pra instalar APK por dentro dele, o Android pode pedir também
 "instalar apps desconhecidos" pro DustFiles.
 
-## Limitações honestas (v2)
+## Limitações honestas (v3)
 
 - É APK **debug** (sem assinatura de loja): instala normal no seu celular, mas não vai pra Play Store assim.
 - **`.rar` e `.7z` não são suportados** (nem abrir, nem compactar) — só `.zip`
   (e `.jar`/`.apk` exibidos como zip). Nada de botão falso de 7z.
 - `Android/data` e `Android/obb` podem ser **bloqueados pelo próprio Android**
   em versões novas — o app mostra o aviso em vez de travar.
+- **DustRadio depende de internet e da estação**: stream pode cair, ficar fora
+  do ar ou demorar pra começar — é o servidor da rádio, não o app. A lista vem
+  da Radio Browser (fonte pública), então alguma estação pode estar morta ou
+  com nome/capa errados; **capa nem sempre existe** (na DustMusic também: só
+  aparece se o arquivo tiver capa embutida)
 - Editor: destaque de sintaxe por regras (não é o Acode completo) e **sem as
   setinhas de recolher bloco** (fold) por enquanto. Executar código (▶) ainda não
   roda no app — vem no app de rodar bots.
@@ -108,6 +143,9 @@ DustFiles/
 │   ├── AndroidManifest.xml
 │   ├── java/com/benny/dustfiles/
 │   │   ├── MainActivity.kt       ← gerenciador + zip navegável + seleção
+│   │   ├── RadioActivity.kt      ← DustRadio (rádios do Brasil online)
+│   │   ├── MusicActivity.kt      ← DustMusic (músicas do aparelho)
+│   │   ├── PlayerService.kt      ← reprodução + notificação + mini-player
 │   │   ├── EditorActivity.kt     ← editor com abas
 │   │   ├── CodeEditText.kt       ← números de linha + guias de indentação
 │   │   ├── Highlighter.kt        ← destaque de sintaxe

@@ -42,10 +42,37 @@ object Highlighter {
     private val JSON_KEY: Pattern = Pattern.compile("\"([^\"]+)\"\\s*:")
 
     fun highlight(editable: Editable, isJson: Boolean) {
-        val old = editable.getSpans(0, editable.length, ForegroundColorSpan::class.java)
-        for (span in old) editable.removeSpan(span)
+        highlightRange(editable, isJson, 0, editable.length)
+    }
 
-        val text = editable.toString()
+    /**
+     * Destaca só a faixa [from, to), expandida pra limites de linha e com
+     * margem extra pra comentário/string multilinha não quebrar feio.
+     * Limitação aceita: um /* */ gigante que começa muito antes da faixa
+     * pode pintar errado dentro dela até a próxima edição/rolagem perto
+     * do início dele — trocar isso exigiria varrer o arquivo inteiro,
+     * que é justamente o que trava código gigante.
+     */
+    fun highlightRange(editable: Editable, isJson: Boolean, from: Int, to: Int) {
+        val length = editable.length
+        if (length == 0) return
+        var start = from.coerceIn(0, length)
+        var end = to.coerceIn(start, length)
+        // margem pra pegar início de string/comentário multilinha próximo
+        start = (start - RANGE_MARGIN).coerceAtLeast(0)
+        end = (end + RANGE_MARGIN).coerceAtMost(length)
+        // expandir pra limites de linha
+        while (start > 0 && editable[start - 1] != '\n') start--
+        while (end < length && editable[end] != '\n') end++
+
+        val old = editable.getSpans(start, end, ForegroundColorSpan::class.java)
+        for (span in old) {
+            // só remove span que começa dentro da faixa; span que vem de
+            // fora (ex.: comentário gigante) fica, pra não apagar cor boa
+            if (editable.getSpanStart(span) >= start) editable.removeSpan(span)
+        }
+
+        val text = editable.subSequence(start, end).toString()
         val matcher = PATTERN.matcher(text)
         while (matcher.find()) {
             val color = when {
@@ -59,7 +86,7 @@ object Highlighter {
             }
             editable.setSpan(
                 ForegroundColorSpan(color),
-                matcher.start(), matcher.end(),
+                start + matcher.start(), start + matcher.end(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             )
         }
@@ -68,10 +95,12 @@ object Highlighter {
             while (km.find()) {
                 editable.setSpan(
                     ForegroundColorSpan(COLOR_PROPERTY),
-                    km.start(), km.start() + km.group(1)!!.length + 2,
+                    start + km.start(), start + km.start() + km.group(1)!!.length + 2,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
             }
         }
     }
+
+    private const val RANGE_MARGIN = 2_000
 }
