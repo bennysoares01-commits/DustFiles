@@ -1,41 +1,62 @@
 # 📁 DustFiles
 
-Gerenciador de arquivos + editor de código num app só — estilo **ZArchiver + Acode**.
-Feito pra mexer nos bots (JS) direto do celular, sem ficar trocando de app.
+Gerenciador de arquivos + editor de código num app só — estilo **ZArchiver + Acode**,
+nas cores azul/preto. Feito pra mexer nos bots (JS) direto do celular, sem ficar
+trocando de app.
 
-**Criador: Benny** • Versão 1.0.0
+**Criador: Benny** • Versão 2.0.0
 
 ## O que ele faz
 
 ### Gerenciador (estilo ZArchiver)
-- Vê **todas as pastas do celular**, começando em `/storage/emulated/0`
-- Tamanho de cada arquivo em **B / KB / MB / GB**, data de modificação, ícone por tipo
-- Pasta mostra quantos itens tem dentro; em **Propriedades** ele calcula o tamanho total da pasta
-- Espaço livre/total do aparelho no topo
-- **Segurar** num arquivo/pasta abre as ações: abrir, renomear, copiar, recortar (mover),
-  colar, apagar (com confirmação), compactar em `.zip`, propriedades, compartilhar
-- **ZIP**: ver o conteúdo antes de extrair, extrair aqui, extrair em pasta com o nome do zip,
-  compactar arquivo ou pasta inteira em `.zip` (com proteção contra zip-slip)
-- Buscar por nome na pasta atual **e nas subpastas**
-- Ordenar por nome, tamanho ou data; mostrar/ocultar arquivos ocultos
-- Nova pasta e novo arquivo direto pelo app
+- Lista densa: ícone/miniatura, nome, **data** embaixo, à direita **`<DIR>`** pra pasta
+  e o **tamanho (KB/MB/GB)** pra arquivo; item **`..`** pra voltar
+- Título = nome da pasta, subtítulo = caminho (`/storage/emulated/0/...`)
+- Topo: voltar, 🔍 buscar, ordenar, ☑ selecionar vários, ⋮ menu
+- **Barra inferior de status**: `Tipo: Pasta • Livre: X GB / Y GB` e
+  `Pasta: nome • Tamanho: ...` (tamanho calculado em segundo plano)
+- Botão flutuante **+** azul pra novo arquivo/pasta
+- **Miniaturas reais** de imagens e vídeos, ícone do APK, dimensões da imagem e
+  duração de áudio/vídeo no subtítulo
+- **Segurar** abre menu inferior estilo ZArchiver: Abrir, Compactar para `*.zip`,
+  Compactar..., renomear, copiar, recortar, apagar, propriedades, compartilhar
+- **ZIP navegável**: tocar num `.zip` abre ele **como se fosse pasta** (entra nas
+  subpastas, volta com `..`); a barra inferior mostra
+  `Arquivo: nome.zip • Taxa de compressão: X%`. Texto dentro do zip abre no editor
+  (salvar grava uma cópia fora do zip, ele avisa); imagem dentro do zip abre no
+  visualizador
+- Menu do zip: **Exibir, Extrair aqui, Extrair para `./<Nome>/`, Extrair...**
+  (escolher a pasta destino), **Testar** (confere a integridade/CRC), Compactar...
+  — tudo com proteção contra zip-slip
+- **Seleção múltipla**: marcar vários e apagar/copiar/mover/compactar em lote
+- Navega `Android/`, `Android/media/com.whatsapp` etc. como qualquer pasta; onde o
+  Android bloqueia (`Android/data`, `Android/obb`), mostra mensagem clara
+- Na raiz, voltar uma vez mostra **"Clique em Voltar para sair"**
+- Abre qualquer tipo: texto/código no editor interno; imagem/vídeo/áudio/PDF no app
+  do sistema; **APK instala** tocando nele; desconhecido oferece abrir como texto
+  ou com outro app
 
-### Editor (estilo Acode)
-- Abre `.js .json .md .txt .html .css .py .sh .xml .yml` e outros arquivos de texto/código
-- **Números de linha**, fonte monoespaçada, rolagem horizontal (código não quebra de linha)
-- **Destaque de sintaxe** básico pra JS/JSON: palavras-chave, strings, comentários e números
-- Salvar, **salvar como**, indicador de modificado (●), confirma antes de sair sem salvar
-- **Buscar no texto** (próxima ocorrência), **ir pra linha**, desfazer/refazer
-- Mostra linha e coluna do cursor
-- Arquivo acima de 2 MB pede confirmação antes de abrir; acima de ~500 KB o destaque
-  de sintaxe desliga sozinho pra não travar
-
-### Visual
-- Tema escuro azul/preto, feito pra usar de noite sem cansar a vista
+### Editor (estilo Acode, azul/preto)
+- **Abas** de vários arquivos abertos (JS/XML/etc, ✕ pra fechar, aba ativa com linha
+  azul embaixo), cada uma guardando texto, posição e modificado
+- Topo: ☰ menu, nome do arquivo, caminho embaixo, ✎ renomear, ▶ executar
+  (avisa honestamente que executar vem no app de rodar bots; abre o Termux se tiver),
+  ⋮ menu
+- **Números de linha**, **guias de indentação** verticais discretas, **cores de
+  sintaxe ricas** (palavras-chave rosa, strings, comentários azul-acinzentado,
+  funções verde, propriedades ciano), quebra de linha opcional
+- Barra inferior: ⋯, ⇥ Tab (insere/identa seleção), **SHIFT** (fileira de símbolos
+  `{ } ( ) ; = =>`...), desfazer, refazer, buscar, salvar, ⋮
+- Botão flutuante redondo pra rolar pro fim/início do arquivo
+- Salvar, salvar como, ● modificado, confirma sair sem salvar (por aba e ao sair),
+  buscar próximo, ir pra linha, linha/coluna do cursor
+- Arquivo acima de 2 MB pede confirmação; acima de ~500 KB o destaque de sintaxe
+  desliga sozinho pra não travar
 
 ## Como gerar o APK pelo GitHub (sem PC)
 
 1. Crie um repositório novo no GitHub (pode ser privado), ex.: `DustFiles`.
+   Se já tiver o da v1, é só subir os arquivos novos por cima.
 2. Suba **todo o conteúdo desta pasta** (`DustFiles/`) pra raiz do repositório —
    pelo site do GitHub: **Add file → Upload files**, arraste os arquivos e pastas
    (incluindo a pasta oculta `.github`, senão não compila sozinho).
@@ -54,13 +75,21 @@ Na primeira vez o app pede a permissão **"Acesso a todos os arquivos"**
 (igual ao ZArchiver). Toque em **Permitir** e ative a chave na tela de configurações
 que abrir. Sem isso ele não enxerga as pastas do celular.
 Se pular sem querer, feche e abra o app de novo que ele pede outra vez.
+Pra instalar APK por dentro dele, o Android pode pedir também
+"instalar apps desconhecidos" pro DustFiles.
 
-## Limitações honestas (v1)
+## Limitações honestas (v2)
 
 - É APK **debug** (sem assinatura de loja): instala normal no seu celular, mas não vai pra Play Store assim.
-- ZIP: extrai e compacta `.zip` (e lê `.jar`/`.apk` como zip). Não abre `.rar`/`.7z` ainda.
-- Editor: um arquivo por vez (sem abas ainda), destaque de sintaxe básico (não é o Acode completo).
-- Arquivos muito grandes no editor podem ficar lentos — ele avisa antes.
+- **`.rar` e `.7z` não são suportados** (nem abrir, nem compactar) — só `.zip`
+  (e `.jar`/`.apk` exibidos como zip). Nada de botão falso de 7z.
+- `Android/data` e `Android/obb` podem ser **bloqueados pelo próprio Android**
+  em versões novas — o app mostra o aviso em vez de travar.
+- Editor: destaque de sintaxe por regras (não é o Acode completo) e **sem as
+  setinhas de recolher bloco** (fold) por enquanto. Executar código (▶) ainda não
+  roda no app — vem no app de rodar bots.
+- Salvar arquivo aberto de dentro de um zip grava uma **cópia fora** do zip
+  (em `Download/DustFiles/`), nunca altera o zip por dentro.
 - Apagar é definitivo (sem lixeira), por isso ele sempre confirma antes.
 
 ## Estrutura do projeto
@@ -71,17 +100,17 @@ DustFiles/
 ├── app/src/main/
 │   ├── AndroidManifest.xml
 │   ├── java/com/benny/dustfiles/
-│   │   ├── MainActivity.kt       ← gerenciador de arquivos
-│   │   ├── EditorActivity.kt     ← editor de código
-│   │   ├── CodeEditText.kt       ← números de linha
+│   │   ├── MainActivity.kt       ← gerenciador + zip navegável + seleção
+│   │   ├── EditorActivity.kt     ← editor com abas
+│   │   ├── CodeEditText.kt       ← números de linha + guias de indentação
 │   │   ├── Highlighter.kt        ← destaque de sintaxe
-│   │   ├── ZipUtils.kt           ← zip (extrair/compactar/listar)
-│   │   ├── FileAdapter.kt        ← lista de arquivos
+│   │   ├── ZipUtils.kt           ← zip (navegar/testar/extrair/compactar)
+│   │   ├── FileAdapter.kt        ← lista densa + miniaturas
 │   │   └── Utils.kt              ← tamanhos KB/MB/GB, ícones, cópia
 │   └── res/                      ← telas, cores, ícone
 ├── gradlew / gradle/             ← Gradle 8.7 (wrapper incluso)
 └── README.md
 ```
 
-Android nativo em Kotlin, dependência única: AndroidX Core (só pro compartilhamento
-de arquivos). MinSdk 24 (Android 7+), alvo Android 14.
+Android nativo em Kotlin, dependência única: AndroidX Core (compartilhamento e
+instalação de APK via FileProvider). MinSdk 24 (Android 7+), alvo Android 14.

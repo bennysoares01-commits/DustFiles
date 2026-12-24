@@ -43,7 +43,38 @@ object Utils {
         return extension(file) in textExtensions
     }
 
-    fun isZip(file: File): Boolean = extension(file) in setOf("zip", "jar", "apk")
+    fun isZip(file: File): Boolean = extension(file) in setOf("zip", "jar")
+    fun isApk(file: File): Boolean = extension(file) == "apk"
+    fun extOf(name: String): String = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    fun isTextName(name: String): Boolean {
+        val n = name.lowercase(Locale.ROOT)
+        if (n in setOf(".gitignore", ".env", "dockerfile", "makefile", "readme", "license")) return true
+        return extOf(name) in textExtensions
+    }
+    fun isImageName(name: String): Boolean = extOf(name) in setOf("jpg","jpeg","png","gif","webp","bmp")
+    fun isVideoName(name: String): Boolean = extOf(name) in setOf("mp4","mkv","avi","mov","webm","3gp")
+    fun isAudioName(name: String): Boolean = extOf(name) in setOf("mp3","ogg","wav","m4a","flac","opus","aac")
+    fun formatDuration(ms: Long): String {
+        if (ms <= 0) return ""
+        val s = ms / 1000
+        return if (s >= 3600) String.format(Locale.US, "%d:%02d:%02d", s/3600, (s%3600)/60, s%60)
+        else String.format(Locale.US, "%d:%02d", s/60, s%60)
+    }
+    fun tabIcon(name: String): String = when (extOf(name)) {
+        "js","mjs","cjs","ts","tsx","jsx" -> "JS"
+        "json" -> "{ }"
+        "xml","html","htm" -> "</>"
+        "css" -> "#"
+        "py" -> "PY"
+        "sh" -> "$_"
+        "md" -> "MD"
+        else -> "📄"
+    }
+    fun iconForName(name: String, isDir: Boolean): String {
+        if (isDir) return "📁"
+        val tmp = File(name)
+        return iconFor(tmp)
+    }
 
     fun iconFor(file: File): String {
         if (file.isDirectory) return "📁"

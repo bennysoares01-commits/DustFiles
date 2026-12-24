@@ -3,18 +3,26 @@ package com.benny.dustfiles
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.app.ProgressDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -24,68 +32,123 @@ import java.util.Locale
 class MainActivity : Activity() {
 
     private lateinit var listFiles: ListView
+    private lateinit var tvTitle: TextView
     private lateinit var tvPath: TextView
-    private lateinit var tvStorage: TextView
     private lateinit var tvEmpty: TextView
-    private lateinit var btnPaste: Button
+    private lateinit var tvStatusLeft: TextView
+    private lateinit var tvStatusRight: TextView
+    private lateinit var barSelection: LinearLayout
+    private lateinit var barPaste: LinearLayout
+    private lateinit var tvSelected: TextView
+    private lateinit var tvClipboard: TextView
 
-    private var currentDir: File = Environment.getExternalStorageDirectory()
+    private val rootDir: File = Environment.getExternalStorageDirectory()
+    private var currentDir: File = rootDir
     private var items: List<FileItem> = emptyList()
     private var showHidden = false
     private var sortMode = 0 // 0 nome, 1 tamanho, 2 data
     private var searching = false
+    private var searchQuery = ""
 
-    private var clipboardFile: File? = null
+    // modo zip navegável
+    private var zipFile: File? = null
+    private var zipInner: String = "" // "" ou "pasta/sub/"
+    private var zipEntries: List<ZipUtils.EntryInfo> = emptyList()
+
+    // seleção múltipla
+    private var selectionMode = false
+    private val selected = LinkedHashSet<String>()
+
+    // área de transferência (vários itens)
+    private var clipboard: List<File> = emptyList()
     private var clipboardCut = false
+
+    private var lastBackTime = 0L
+    private var statusToken = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         listFiles = findViewById(R.id.listFiles)
+        tvTitle = findViewById(R.id.tvTitle)
         tvPath = findViewById(R.id.tvPath)
-        tvStorage = findViewById(R.id.tvStorage)
         tvEmpty = findViewById(R.id.tvEmpty)
-        btnPaste = findViewById(R.id.btnPaste)
+        tvStatusLeft = findViewById(R.id.tvStatusLeft)
+        tvStatusRight = findViewById(R.id.tvStatusRight)
+        barSelection = findViewById(R.id.barSelection)
+        barPaste = findViewById(R.id.barPaste)
+        tvSelected = findViewById(R.id.tvSelected)
+        tvClipboard = findViewById(R.id.tvClipboard)
 
-        findViewById<Button>(R.id.btnUp).setOnClickListener { goUp() }
+        findViewById<Button>(R.id.btnBack).setOnClickListener { onBackPressed() }
         findViewById<Button>(R.id.btnSearch).setOnClickListener { showSearchDialog() }
         findViewById<Button>(R.id.btnSort).setOnClickListener { showSortDialog() }
-        findViewById<Button>(R.id.btnNew).setOnClickListener { showNewDialog() }
-        btnPaste.setOnClickListener { paste() }
+        findViewById<Button>(R.id.btnSelect).setOnClickListener { toggleSelectionMode() }
+        findViewById<Button>(R.id.btnMenu).setOnClickListener { showTopMenu(it) }
+        findViewById<Button>(R.id.btnFab).setOnClickListener { showNewDialog() }
+        findViewById<Button>(R.id.btnPaste).setOnClickListener { paste() }
+        findViewById<Button>(R.id.btnPasteCancel).setOnClickListener {
+            clipboard = emptyList()
+            updatePasteBar()
+        }
+        findViewById<Button>(R.id.btnSelClose).setOnClickListener { exitSelectionMode() }
+        findViewById<Button>(R.id.btnSelCopy).setOnClickListener { selectionToClipboard(cut = false) }
+        findViewById<Button>(R.id.btnSelCut).setOnClickListener { selectionToClipboard(cut = true) }
+        findViewById<Button>(R.id.btnSelDelete).setOnClickListener { deleteSelected() }
+        findViewById<Button>(R.id.btnSelZip).setOnClickListener { compressSelected() }
 
         listFiles.setOnItemClickListener { _, _, position, _ ->
             val item = items.getOrNull(position) ?: return@setOnItemClickListener
-            openItem(item.file)
+            if (selectionMode && !item.isParent) {
+                toggleSelected(item)
+            } else {
+                openItem(item)
+            }
         }
         listFiles.setOnItemLongClickListener { _, _, position, _ ->
             val item = items.getOrNull(position) ?: return@setOnItemLongClickListener true
-            showActionsDialog(item.file)
+            if (!item.isParent) showActionsMenu(item)
             true
         }
 
-        if (!hasStoragePermission()) {
-            showPermissionDialog()
-        }
+        if (!hasStoragePermission()) showPermissionDialog()
         loadDirectory(currentDir)
     }
 
     override fun onResume() {
         super.onResume()
-        if (!searching) loadDirectory(currentDir)
+        if (!searching && zipFile == null) loadDirectory(currentDir, keepScroll = true)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            selectionMode -> exitSelectionMode()
             searching -> {
                 searching = false
-                loadDirectory(currentDir)
+                if (zipFile != null) loadZipInner(zipInner) else loadDirectory(currentDir)
             }
-            currentDir.parentFile != null &&
-                currentDir.absolutePath != Environment.getExternalStorageDirectory().absolutePath ->
-                goUp()
-            else -> super.onBackPressed()
+            zipFile != null -> {
+                if (zipInner.isNotEmpty()) {
+                    val trimmed = zipInner.trimEnd('/')
+                    val parent = trimmed.substringBeforeLast('/', "")
+                    loadZipInner(if (parent.isEmpty()) "" else "$parent/")
+                } else {
+                    exitZip()
+                }
+            }
+            currentDir.absolutePath == rootDir.absolutePath -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackTime < 2000) {
+                    super.onBackPressed()
+                } else {
+                    lastBackTime = now
+                    toast("Clique em Voltar para sair")
+                }
+            }
+            currentDir.absolutePath.startsWith(rootDir.absolutePath + File.separator) -> goUp()
+            else -> loadDirectory(rootDir)
         }
     }
 
@@ -116,13 +179,18 @@ class MainActivity : Activity() {
     private fun requestStoragePermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:$packageName")
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
                 )
-                startActivity(intent)
             } catch (e: Exception) {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                } catch (e2: Exception) {
+                    toast("Abra Configurações > Apps > DustFiles > Permissões")
+                }
             }
         } else {
             requestPermissions(
@@ -134,17 +202,70 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- navegação ----------
+    // ---------- navegação em pastas reais ----------
 
-    private fun loadDirectory(dir: File) {
+    private fun loadDirectory(dir: File, keepScroll: Boolean = false) {
         currentDir = dir
         searching = false
+        zipFile = null
+        zipInner = ""
+        tvTitle.text = if (dir.absolutePath == rootDir.absolutePath) "Armazenamento interno"
+        else dir.name.ifEmpty { dir.absolutePath }
         tvPath.text = dir.absolutePath
-        updateStorageInfo()
 
-        val children = dir.listFiles()?.toList() ?: emptyList()
+        val children = try {
+            dir.listFiles()?.toList()
+        } catch (e: Exception) {
+            null
+        }
+        if (children == null) {
+            items = parentItem(dir)
+            refreshList(keepScroll)
+            tvEmpty.visibility = View.VISIBLE
+            tvEmpty.text = blockedMessage(dir)
+            updateStatusBar()
+            return
+        }
         val visible = children.filter { showHidden || !it.name.startsWith(".") }
-        val sorted = visible.sortedWith(
+        val sorted = sortFiles(visible)
+        items = parentItem(dir) + sorted.map { f ->
+            FileItem(
+                name = f.name,
+                isDirectory = f.isDirectory,
+                size = if (f.isDirectory) 0 else f.length(),
+                date = f.lastModified(),
+                file = f
+            )
+        }
+        refreshList(keepScroll)
+        tvEmpty.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
+        tvEmpty.text = if (hasStoragePermission()) "Pasta vazia"
+        else "Sem permissão pra ver os arquivos.\nFeche e abra o app pra conceder."
+        updateStatusBar()
+    }
+
+    private fun parentItem(dir: File): List<FileItem> {
+        return if (dir.parentFile != null) {
+            listOf(FileItem(name = "..", isDirectory = true, isParent = true))
+        } else emptyList()
+    }
+
+    private fun blockedMessage(dir: File): String {
+        val path = dir.absolutePath
+        return if (path.contains("/Android/data") || path.contains("/Android/obb")) {
+            "🔒 O Android bloqueia o acesso direto a ${dir.name} " +
+                "pra outros apps (proteção do sistema).\n\n" +
+                "Isso acontece no ZArchiver também. As pastas em Android/media " +
+                "(ex.: com.whatsapp) abrem normal."
+        } else if (!hasStoragePermission()) {
+            "Sem permissão pra ver os arquivos.\nFeche e abra o app pra conceder."
+        } else {
+            "Não consegui ler esta pasta.\nPode ser uma pasta protegida pelo Android."
+        }
+    }
+
+    private fun sortFiles(files: List<File>): List<File> =
+        files.sortedWith(
             compareByDescending<File> { it.isDirectory }.thenComparator { a, b ->
                 when (sortMode) {
                     1 -> b.length().compareTo(a.length())
@@ -154,44 +275,120 @@ class MainActivity : Activity() {
                 }
             }
         )
-        items = sorted.map { FileItem(it) }
-        listFiles.adapter = FileAdapter(this, items)
-        tvEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-        tvEmpty.text = if (hasStoragePermission()) "Pasta vazia"
-        else "Sem permissão pra ver os arquivos.\nToque em Buscar ou reabra o app pra conceder."
-    }
 
-    private fun updateStorageInfo() {
-        try {
-            val root = Environment.getExternalStorageDirectory()
-            val free = root.freeSpace
-            val total = root.totalSpace
-            tvStorage.text = "Livre ${Utils.formatSize(free)} de ${Utils.formatSize(total)}"
-        } catch (e: Exception) {
-            tvStorage.text = ""
-        }
+    private fun refreshList(keepScroll: Boolean = false) {
+        val index = if (keepScroll) listFiles.firstVisiblePosition else 0
+        val top = if (keepScroll) listFiles.getChildAt(0)?.top ?: 0 else 0
+        listFiles.adapter = FileAdapter(this, items, selectionMode, selected)
+        if (keepScroll) listFiles.setSelectionFromTop(index, top)
     }
 
     private fun goUp() {
-        if (searching) {
-            searching = false
-            loadDirectory(currentDir)
-            return
-        }
         val parent = currentDir.parentFile
         if (parent != null) loadDirectory(parent)
     }
 
-    private fun openItem(file: File) {
+    private fun updateStatusBar() {
+        val token = ++statusToken
+        val zf = zipFile
+        if (zf != null) {
+            val totalSize = zipEntries.filter { !it.isDirectory }
+                .sumOf { it.size.coerceAtLeast(0) }
+            val totalCompressed = zipEntries.filter { !it.isDirectory }
+                .sumOf { it.compressedSize.coerceAtLeast(0) }
+            val rate = if (totalSize > 0) (totalCompressed * 100 / totalSize) else 0
+            tvStatusLeft.text = "Arquivo: ${zf.name} • Taxa de compressão: $rate%"
+            val innerSize = zipEntries
+                .filter { !it.isDirectory && it.name.startsWith(zipInner) }
+                .sumOf { it.size.coerceAtLeast(0) }
+            val innerName = if (zipInner.isEmpty()) "/" else zipInner.trimEnd('/')
+                .substringAfterLast('/')
+            tvStatusRight.text = "Pasta: $innerName • Tamanho: ${Utils.formatSize(innerSize)}"
+            return
+        }
+        val free = try { rootDir.freeSpace } catch (e: Exception) { 0L }
+        val total = try { rootDir.totalSpace } catch (e: Exception) { 0L }
+        tvStatusLeft.text =
+            "Tipo: Pasta • Livre: ${Utils.formatSize(free)} / ${Utils.formatSize(total)}"
+        val dir = currentDir
+        tvStatusRight.text = "Pasta: ${dir.name.ifEmpty { "/" }} • Tamanho: ..."
+        Thread {
+            val size = Utils.totalSize(dir)
+            runOnUiThread {
+                if (token == statusToken && zipFile == null && currentDir == dir) {
+                    tvStatusRight.text =
+                        "Pasta: ${dir.name.ifEmpty { "/" }} • Tamanho: ${Utils.formatSize(size)}"
+                }
+            }
+        }.start()
+    }
+
+    // ---------- abrir itens ----------
+
+    private fun openItem(item: FileItem) {
+        if (item.isParent) {
+            if (zipFile != null) onBackPressed() else goUp()
+            return
+        }
+        if (zipFile != null) {
+            openZipItem(item)
+            return
+        }
+        val file = item.file ?: return
         when {
             file.isDirectory -> loadDirectory(file)
-            Utils.isZip(file) -> showZipDialog(file)
+            Utils.isApk(file) -> showApkMenu(file)
+            Utils.isZip(file) -> enterZip(file)
             Utils.isTextFile(file) -> openInEditor(file)
-            else -> openWithSystem(file)
+            Utils.isImageName(file.name) || Utils.isVideoName(file.name) ||
+                Utils.isAudioName(file.name) || Utils.extOf(file.name) == "pdf" ->
+                openWithSystem(file)
+            else -> showUnknownMenu(file)
         }
     }
 
-    private fun openInEditor(file: File) {
+    private fun showUnknownMenu(file: File) {
+        showBottomMenu(
+            file.name,
+            listOf("Abrir com outro app", "Abrir como texto (editor)", "Propriedades")
+        ) { option ->
+            when (option) {
+                "Abrir com outro app" -> openWithSystem(file, chooser = true)
+                "Abrir como texto (editor)" -> openInEditor(file)
+                "Propriedades" -> showProperties(file)
+            }
+        }
+    }
+
+    private fun showApkMenu(file: File) {
+        showBottomMenu(
+            file.name,
+            listOf("Instalar APK", "Exibir como zip", "Propriedades", "Compartilhar")
+        ) { option ->
+            when (option) {
+                "Instalar APK" -> installApk(file)
+                "Exibir como zip" -> enterZip(file)
+                "Propriedades" -> showProperties(file)
+                "Compartilhar" -> share(file)
+            }
+        }
+    }
+
+    private fun installApk(file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            toast("Não consegui abrir o instalador: ${e.message}")
+        }
+    }
+
+    private fun openInEditor(file: File, readOnlyZip: Boolean = false) {
         if (file.length() > 2 * 1024 * 1024) {
             AlertDialog.Builder(this)
                 .setTitle("Arquivo grande")
@@ -199,28 +396,33 @@ class MainActivity : Activity() {
                     "${file.name} tem ${Utils.formatSize(file.length())}. " +
                         "Abrir no editor pode ficar lento. Abrir mesmo assim?"
                 )
-                .setPositiveButton("Abrir") { _, _ -> startEditor(file) }
+                .setPositiveButton("Abrir") { _, _ -> startEditor(file, readOnlyZip) }
                 .setNegativeButton("Cancelar", null)
                 .show()
         } else {
-            startEditor(file)
+            startEditor(file, readOnlyZip)
         }
     }
 
-    private fun startEditor(file: File) {
+    private fun startEditor(file: File, readOnlyZip: Boolean = false) {
         val intent = Intent(this, EditorActivity::class.java)
         intent.putExtra(EditorActivity.EXTRA_PATH, file.absolutePath)
+        intent.putExtra(EditorActivity.EXTRA_READONLY_ZIP, readOnlyZip)
         startActivity(intent)
     }
 
-    private fun openWithSystem(file: File) {
+    private fun openWithSystem(file: File, chooser: Boolean = false) {
         try {
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, Utils.mimeType(file))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(intent)
+            if (chooser) {
+                startActivity(Intent.createChooser(intent, "Abrir ${file.name} com"))
+            } else {
+                startActivity(intent)
+            }
         } catch (e: Exception) {
             AlertDialog.Builder(this)
                 .setTitle(file.name)
@@ -231,52 +433,475 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- ações (segurar) ----------
+    // ---------- zip navegável ----------
 
-    private fun showActionsDialog(file: File) {
-        val options = mutableListOf(
-            "Abrir", "Renomear", "Copiar", "Recortar (mover)", "Apagar",
-            "Compactar em .zip", "Propriedades", "Compartilhar"
-        )
-        if (Utils.isZip(file)) options.add(1, "Ver conteúdo do zip")
-        if (!file.isDirectory && !Utils.isTextFile(file)) options.add(1, "Abrir no editor")
+    private fun enterZip(file: File) {
+        runWithProgress("Abrindo ${file.name}...") {
+            try {
+                val entries = ZipUtils.listEntries(file)
+                runOnUiThread {
+                    zipFile = file
+                    zipEntries = entries
+                    searching = false
+                    loadZipInner("")
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Não consegui abrir o zip: ${e.message}") }
+            }
+        }
+    }
 
-        AlertDialog.Builder(this)
-            .setTitle(file.name)
-            .setItems(options.toTypedArray()) { _, which ->
-                when (options[which]) {
-                    "Abrir" -> openItem(file)
-                    "Ver conteúdo do zip" -> showZipContents(file)
-                    "Abrir no editor" -> openInEditor(file)
-                    "Renomear" -> showRenameDialog(file)
-                    "Copiar" -> setClipboard(file, cut = false)
-                    "Recortar (mover)" -> setClipboard(file, cut = true)
-                    "Apagar" -> confirmDelete(file)
-                    "Compactar em .zip" -> compress(file)
-                    "Propriedades" -> showProperties(file)
-                    "Compartilhar" -> share(file)
+    private fun exitZip() {
+        val dir = zipFile?.parentFile ?: currentDir
+        zipFile = null
+        zipInner = ""
+        zipEntries = emptyList()
+        loadDirectory(dir)
+    }
+
+    private fun loadZipInner(inner: String) {
+        val zf = zipFile ?: return
+        zipInner = inner
+        searching = false
+        tvTitle.text = zf.name
+        tvPath.text = zf.absolutePath + "/" + inner
+
+        // filhos diretos de [inner]
+        val dirs = LinkedHashMap<String, ZipUtils.EntryInfo?>()
+        val files = mutableListOf<ZipUtils.EntryInfo>()
+        for (e in zipEntries) {
+            if (!e.name.startsWith(inner)) continue
+            val rest = e.name.removePrefix(inner)
+            if (rest.isEmpty()) continue
+            val slash = rest.indexOf('/')
+            if (slash >= 0) {
+                val dirName = rest.substring(0, slash)
+                if (!dirs.containsKey(dirName)) {
+                    dirs[dirName] = if (rest == "$dirName/") e else null
+                }
+            } else {
+                files.add(e)
+            }
+        }
+        val dirItems = dirs.keys.sortedBy { it.lowercase(Locale.ROOT) }.map { name ->
+            FileItem(
+                name = name,
+                isDirectory = true,
+                date = dirs[name]?.time ?: 0,
+                zipEntryPath = inner + name + "/"
+            )
+        }
+        val fileItems = files.sortedWith { a, b ->
+            when (sortMode) {
+                1 -> b.size.compareTo(a.size)
+                2 -> b.time.compareTo(a.time)
+                else -> a.name.lowercase(Locale.ROOT).compareTo(b.name.lowercase(Locale.ROOT))
+            }
+        }.map { e ->
+            FileItem(
+                name = e.name.substringAfterLast('/'),
+                isDirectory = false,
+                size = e.size.coerceAtLeast(0),
+                date = e.time,
+                zipEntryPath = e.name
+            )
+        }
+        items = listOf(FileItem(name = "..", isDirectory = true, isParent = true)) +
+            dirItems + fileItems
+        refreshList()
+        tvEmpty.visibility = if (dirItems.isEmpty() && fileItems.isEmpty()) View.VISIBLE
+        else View.GONE
+        tvEmpty.text = "Pasta vazia dentro do zip"
+        updateStatusBar()
+    }
+
+    private fun openZipItem(item: FileItem) {
+        val zf = zipFile ?: return
+        val path = item.zipEntryPath ?: return
+        if (item.isDirectory) {
+            loadZipInner(path)
+            return
+        }
+        when {
+            Utils.isTextName(item.name) -> extractTempAndOpen(zf, path, item.name, editor = true)
+            Utils.isImageName(item.name) -> extractTempAndOpen(zf, path, item.name, editor = false)
+            else -> showBottomMenu(
+                item.name,
+                listOf("Extrair aqui", "Abrir como texto (editor)", "Propriedades")
+            ) { option ->
+                when (option) {
+                    "Extrair aqui" -> extractZipPrefix(zf, path, zf.parentFile ?: currentDir)
+                    "Abrir como texto (editor)" ->
+                        extractTempAndOpen(zf, path, item.name, editor = true)
+                    "Propriedades" -> showZipEntryProperties(item)
                 }
             }
+        }
+    }
+
+    private fun extractTempAndOpen(zip: File, entryPath: String, name: String, editor: Boolean) {
+        runWithProgress("Abrindo $name...") {
+            try {
+                val bytes = ZipUtils.readEntry(zip, entryPath, 32L * 1024 * 1024)
+                if (bytes == null) {
+                    runOnUiThread { toast("Arquivo grande demais pra abrir direto do zip") }
+                    return@runWithProgress
+                }
+                val tempDir = File(cacheDir, "zipview").apply { mkdirs() }
+                val temp = File(tempDir, name)
+                temp.writeBytes(bytes)
+                runOnUiThread {
+                    if (editor) {
+                        toast("Aberto de dentro do zip: salvar grava uma cópia fora dele")
+                        openInEditor(temp, readOnlyZip = true)
+                    } else {
+                        openWithSystem(temp)
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Erro ao abrir do zip: ${e.message}") }
+            }
+        }
+    }
+
+    private fun showZipEntryProperties(item: FileItem) {
+        val entry = zipEntries.firstOrNull { it.name == item.zipEntryPath }
+        val msg = buildString {
+            append("Dentro de: ${zipFile?.name}\n")
+            append("Caminho no zip: ${item.zipEntryPath}\n")
+            append("Tipo: ${if (item.isDirectory) "Pasta" else "Arquivo"}\n")
+            if (!item.isDirectory) {
+                append("Tamanho: ${Utils.formatSize(item.size)}\n")
+                if (entry != null && entry.compressedSize >= 0) {
+                    append("Compactado: ${Utils.formatSize(entry.compressedSize)}\n")
+                }
+            }
+            append("Modificado: ${Utils.formatDate(item.date)}")
+        }
+        AlertDialog.Builder(this)
+            .setTitle(item.name)
+            .setMessage(msg)
+            .setPositiveButton("Fechar", null)
             .show()
     }
 
-    private fun inputDialog(
-        title: String,
-        initial: String,
-        hint: String,
-        onOk: (String) -> Unit
-    ) {
-        val input = EditText(this).apply {
-            setText(initial)
-            setHint(hint)
-            setSelection(text.length)
+    // ---------- menu inferior estilo ZArchiver ----------
+
+    private fun showBottomMenu(title: String, options: List<String>, onPick: (String) -> Unit) {
+        val dialog = Dialog(this)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#121E33"))
+            setPadding(0, 24, 0, 24)
+        }
+        val tv = TextView(this).apply {
+            text = title
+            textSize = 17f
+            setTextColor(Color.parseColor("#E6EDF7"))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(48, 0, 48, 16)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        layout.addView(tv)
+        val list = ListView(this)
+        list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, options)
+        list.setOnItemClickListener { _, _, pos, _ ->
+            dialog.dismiss()
+            onPick(options[pos])
+        }
+        layout.addView(
+            list,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        dialog.setContentView(layout)
+        dialog.window?.apply {
+            setGravity(Gravity.BOTTOM)
+            setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT
+            )
+        }
+        dialog.show()
+    }
+
+    private fun showActionsMenu(item: FileItem) {
+        if (zipFile != null) {
+            val zf = zipFile!!
+            val path = item.zipEntryPath ?: return
+            val options = listOf(
+                "Abrir", "Extrair aqui", "Extrair...", "Propriedades"
+            )
+            showBottomMenu(item.name, options) { option ->
+                when (option) {
+                    "Abrir" -> openZipItem(item)
+                    "Extrair aqui" -> extractZipPrefix(zf, path, zf.parentFile ?: currentDir)
+                    "Extrair..." -> chooseFolder(zf.parentFile ?: currentDir) { dest ->
+                        extractZipPrefix(zf, path, dest)
+                    }
+                    "Propriedades" -> showZipEntryProperties(item)
+                }
+            }
+            return
+        }
+        val file = item.file ?: return
+        val isZipLike = Utils.isZip(file) || Utils.isApk(file)
+        val options = mutableListOf<String>()
+        options.add("Abrir")
+        if (!file.isDirectory && !Utils.isTextFile(file)) options.add("Abrir no editor")
+        if (isZipLike) {
+            options.add("Exibir")
+            options.add("Extrair aqui")
+            options.add("Extrair para ./${file.nameWithoutExtension}/")
+            options.add("Extrair...")
+            options.add("Testar")
+        }
+        options.add("Compactar para ${file.nameWithoutExtension}.zip")
+        options.add("Compactar...")
+        options.add("Renomear")
+        options.add("Copiar")
+        options.add("Recortar (mover)")
+        options.add("Apagar")
+        options.add("Propriedades")
+        options.add("Compartilhar")
+
+        showBottomMenu(file.name, options) { option ->
+            when {
+                option == "Abrir" -> openItem(item)
+                option == "Abrir no editor" -> openInEditor(file)
+                option == "Exibir" -> enterZip(file)
+                option == "Extrair aqui" ->
+                    extractZip(file, file.parentFile ?: currentDir)
+                option.startsWith("Extrair para ./") ->
+                    extractZip(file, File(file.parentFile, file.nameWithoutExtension))
+                option == "Extrair..." -> chooseFolder(file.parentFile ?: currentDir) { dest ->
+                    extractZip(file, dest)
+                }
+                option == "Testar" -> testZip(file)
+                option.startsWith("Compactar para ") -> compressTo(file, null)
+                option == "Compactar..." -> compressTo(file, askName = true)
+                option == "Renomear" -> showRenameDialog(file)
+                option == "Copiar" -> setClipboard(listOf(file), cut = false)
+                option == "Recortar (mover)" -> setClipboard(listOf(file), cut = true)
+                option == "Apagar" -> confirmDelete(listOf(file))
+                option == "Propriedades" -> showProperties(file)
+                option == "Compartilhar" -> share(file)
+            }
+        }
+    }
+
+    private fun showTopMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add("Nova pasta")
+        popup.menu.add("Novo arquivo")
+        popup.menu.add(if (showHidden) "Ocultar arquivos ocultos" else "Mostrar arquivos ocultos")
+        popup.menu.add("Atualizar")
+        popup.menu.add("Propriedades da pasta")
+        popup.menu.add("Sobre o DustFiles")
+        popup.setOnMenuItemClickListener { mi ->
+            when (mi.title.toString()) {
+                "Nova pasta" -> createNew(folder = true)
+                "Novo arquivo" -> createNew(folder = false)
+                "Ocultar arquivos ocultos", "Mostrar arquivos ocultos" -> {
+                    showHidden = !showHidden
+                    if (zipFile != null) loadZipInner(zipInner) else loadDirectory(currentDir)
+                }
+                "Atualizar" -> {
+                    if (zipFile != null) {
+                        val zf = zipFile!!
+                        zipFile = null
+                        enterZip(zf)
+                    } else loadDirectory(currentDir)
+                }
+                "Propriedades da pasta" -> {
+                    if (zipFile != null) toast("Você está dentro de ${zipFile!!.name}")
+                    else showProperties(currentDir)
+                }
+                "Sobre o DustFiles" -> AlertDialog.Builder(this)
+                    .setTitle("DustFiles 2.0.0")
+                    .setMessage(
+                        "Gerenciador de arquivos + editor de código.\n\n" +
+                            "Criador: Benny\n" +
+                            "Feito pra mexer nos bots direto do celular."
+                    )
+                    .setPositiveButton("Fechar", null)
+                    .show()
+            }
+            true
+        }
+        popup.show()
+    }
+
+    // ---------- seleção múltipla ----------
+
+    private fun toggleSelectionMode() {
+        if (zipFile != null) {
+            toast("Seleção múltipla é nas pastas do celular, não dentro do zip")
+            return
+        }
+        if (selectionMode) exitSelectionMode() else {
+            selectionMode = true
+            barSelection.visibility = View.VISIBLE
+            updateSelectionBar()
+            refreshList(keepScroll = true)
+            toast("Toque nos itens pra marcar")
+        }
+    }
+
+    private fun exitSelectionMode() {
+        selectionMode = false
+        selected.clear()
+        barSelection.visibility = View.GONE
+        refreshList(keepScroll = true)
+    }
+
+    private fun toggleSelected(item: FileItem) {
+        if (item.key in selected) selected.remove(item.key) else selected.add(item.key)
+        updateSelectionBar()
+        refreshList(keepScroll = true)
+    }
+
+    private fun updateSelectionBar() {
+        tvSelected.text = "${selected.size} selecionado(s)"
+    }
+
+    private fun selectedFiles(): List<File> =
+        items.filter { it.key in selected }.mapNotNull { it.file }
+
+    private fun selectionToClipboard(cut: Boolean) {
+        val files = selectedFiles()
+        if (files.isEmpty()) {
+            toast("Marque pelo menos um item")
+            return
+        }
+        setClipboard(files, cut)
+        exitSelectionMode()
+    }
+
+    private fun deleteSelected() {
+        val files = selectedFiles()
+        if (files.isEmpty()) {
+            toast("Marque pelo menos um item")
+            return
+        }
+        confirmDelete(files) { exitSelectionMode() }
+    }
+
+    private fun compressSelected() {
+        val files = selectedFiles()
+        if (files.isEmpty()) {
+            toast("Marque pelo menos um item")
+            return
+        }
+        val defaultName = if (files.size == 1) files[0].nameWithoutExtension + ".zip"
+        else "arquivos.zip"
+        inputDialog("Compactar ${files.size} itens em .zip", defaultName, "Nome do zip") { name ->
+            val zipName = if (name.lowercase(Locale.ROOT).endsWith(".zip")) name else "$name.zip"
+            val zipOut = Utils.freeName(currentDir, zipName)
+            runWithProgress("Compactando...") {
+                val ok = ZipUtils.compressMany(files, zipOut)
+                runOnUiThread {
+                    toast(
+                        if (ok) "Criado ${zipOut.name} (${Utils.formatSize(zipOut.length())})"
+                        else "Falhou ao compactar"
+                    )
+                    exitSelectionMode()
+                    loadDirectory(currentDir)
+                }
+            }
+        }
+    }
+
+    // ---------- copiar / mover / apagar ----------
+
+    private fun setClipboard(files: List<File>, cut: Boolean) {
+        clipboard = files
+        clipboardCut = cut
+        updatePasteBar()
+        toast(
+            if (cut) "Recortado(s) ${files.size} item(ns). Vá até a pasta e toque em Colar aqui"
+            else "Copiado(s) ${files.size} item(ns). Vá até a pasta e toque em Colar aqui"
+        )
+    }
+
+    private fun updatePasteBar() {
+        if (clipboard.isEmpty()) {
+            barPaste.visibility = View.GONE
+        } else {
+            barPaste.visibility = View.VISIBLE
+            tvClipboard.text = (if (clipboardCut) "Mover: " else "Copiar: ") +
+                clipboard.joinToString(", ") { it.name }
+        }
+    }
+
+    private fun paste() {
+        if (zipFile != null) {
+            toast("Não dá pra colar dentro de um zip")
+            return
+        }
+        val sources = clipboard.filter { it.exists() }
+        if (sources.isEmpty()) {
+            toast("Os itens não existem mais")
+            clipboard = emptyList()
+            updatePasteBar()
+            return
+        }
+        for (src in sources) {
+            if (src.isDirectory &&
+                (currentDir.absolutePath == src.absolutePath ||
+                    currentDir.absolutePath.startsWith(src.absolutePath + File.separator))
+            ) {
+                toast("Não dá pra colar \"${src.name}\" dentro dela mesma")
+                return
+            }
+        }
+        val cut = clipboardCut
+        runWithProgress(if (cut) "Movendo..." else "Copiando...") {
+            var okCount = 0
+            for (src in sources) {
+                val dest = Utils.freeName(currentDir, src.name)
+                val ok = if (cut) {
+                    src.renameTo(dest) || (Utils.copyRecursively(src, dest) && src.deleteRecursively())
+                } else {
+                    Utils.copyRecursively(src, dest)
+                }
+                if (ok) okCount++
+            }
+            runOnUiThread {
+                toast("Pronto: $okCount de ${sources.size} item(ns)")
+                if (cut) {
+                    clipboard = emptyList()
+                    updatePasteBar()
+                }
+                loadDirectory(currentDir)
+            }
+        }
+    }
+
+    private fun confirmDelete(files: List<File>, after: () -> Unit = {}) {
+        val msg = if (files.size == 1) {
+            val f = files[0]
+            if (f.isDirectory) "Apagar a pasta \"${f.name}\" e tudo dentro dela? Não tem volta."
+            else "Apagar \"${f.name}\"? Não tem volta."
+        } else {
+            "Apagar ${files.size} itens? Não tem volta."
         }
         AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(input)
-            .setPositiveButton("OK") { _, _ ->
-                val value = input.text.toString().trim()
-                if (value.isNotEmpty()) onOk(value)
+            .setTitle("Apagar?")
+            .setMessage(msg)
+            .setPositiveButton("Apagar") { _, _ ->
+                runWithProgress("Apagando...") {
+                    var ok = 0
+                    for (f in files) if (f.deleteRecursively()) ok++
+                    runOnUiThread {
+                        toast("Apagado(s): $ok de ${files.size}")
+                        after()
+                        loadDirectory(currentDir)
+                    }
+                }
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -289,73 +914,11 @@ class MainActivity : Activity() {
                 toast("Já existe algo com esse nome")
             } else if (file.renameTo(dest)) {
                 toast("Renomeado")
-                loadDirectory(currentDir)
+                loadDirectory(currentDir, keepScroll = true)
             } else {
                 toast("Não consegui renomear")
             }
         }
-    }
-
-    private fun setClipboard(file: File, cut: Boolean) {
-        clipboardFile = file
-        clipboardCut = cut
-        btnPaste.visibility = View.VISIBLE
-        btnPaste.text = if (cut) "📋 Mover pra cá" else "📋 Colar aqui"
-        toast(if (cut) "Recortado: ${file.name}. Vá até a pasta e toque em Mover pra cá"
-        else "Copiado: ${file.name}. Vá até a pasta e toque em Colar aqui")
-    }
-
-    private fun paste() {
-        val src = clipboardFile ?: return
-        if (!src.exists()) {
-            toast("O item não existe mais")
-            clipboardFile = null
-            btnPaste.visibility = View.GONE
-            return
-        }
-        if (src.isDirectory && currentDir.absolutePath.startsWith(src.absolutePath + File.separator)) {
-            toast("Não dá pra colar uma pasta dentro dela mesma")
-            return
-        }
-        val dest = Utils.freeName(currentDir, src.name)
-        runWithProgress(if (clipboardCut) "Movendo..." else "Copiando...") {
-            val ok = if (clipboardCut) {
-                src.renameTo(dest) || (Utils.copyRecursively(src, dest) && src.deleteRecursively())
-            } else {
-                Utils.copyRecursively(src, dest)
-            }
-            runOnUiThread {
-                if (ok) {
-                    toast("Pronto: ${dest.name}")
-                    if (clipboardCut) {
-                        clipboardFile = null
-                        btnPaste.visibility = View.GONE
-                    }
-                } else toast("Falhou ao colar")
-                loadDirectory(currentDir)
-            }
-        }
-    }
-
-    private fun confirmDelete(file: File) {
-        AlertDialog.Builder(this)
-            .setTitle("Apagar?")
-            .setMessage(
-                if (file.isDirectory)
-                    "Apagar a pasta \"${file.name}\" e tudo dentro dela? Não tem volta."
-                else "Apagar \"${file.name}\"? Não tem volta."
-            )
-            .setPositiveButton("Apagar") { _, _ ->
-                runWithProgress("Apagando...") {
-                    val ok = file.deleteRecursively()
-                    runOnUiThread {
-                        toast(if (ok) "Apagado" else "Não consegui apagar tudo")
-                        loadDirectory(currentDir)
-                    }
-                }
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
     }
 
     private fun showProperties(file: File) {
@@ -364,7 +927,11 @@ class MainActivity : Activity() {
             val size = Utils.totalSize(file)
             val count = if (file.isDirectory) {
                 var n = 0
-                file.walkTopDown().forEach { if (it != file) n++ }
+                try {
+                    file.walkTopDown().forEach { if (it != file) n++ }
+                } catch (e: Exception) {
+                    // pasta protegida: conta o que deu
+                }
                 n
             } else 0
             runOnUiThread {
@@ -406,36 +973,44 @@ class MainActivity : Activity() {
     // ---------- novo / ordenar / buscar ----------
 
     private fun showNewDialog() {
-        val options = arrayOf("📁 Nova pasta", "📄 Novo arquivo")
-        AlertDialog.Builder(this)
-            .setTitle("Criar em ${currentDir.name}")
-            .setItems(options) { _, which ->
-                if (which == 0) {
-                    inputDialog("Nova pasta", "", "Nome da pasta") { name ->
-                        val dir = File(currentDir, name)
-                        if (dir.exists()) toast("Já existe")
-                        else if (dir.mkdirs()) {
-                            toast("Pasta criada")
-                            loadDirectory(currentDir)
-                        } else toast("Não consegui criar")
-                    }
-                } else {
-                    inputDialog("Novo arquivo", "", "Ex.: teste.js") { name ->
-                        val f = File(currentDir, name)
-                        try {
-                            if (f.exists()) toast("Já existe")
-                            else if (f.createNewFile()) {
-                                toast("Arquivo criado")
-                                loadDirectory(currentDir)
-                                if (Utils.isTextFile(f)) startEditor(f)
-                            } else toast("Não consegui criar")
-                        } catch (e: Exception) {
-                            toast("Não consegui criar: ${e.message}")
-                        }
-                    }
+        if (zipFile != null) {
+            toast("Dentro do zip não dá pra criar — extraia primeiro")
+            return
+        }
+        showBottomMenu("Criar em ${currentDir.name}", listOf("📁 Nova pasta", "📄 Novo arquivo")) {
+            createNew(folder = it.contains("pasta"))
+        }
+    }
+
+    private fun createNew(folder: Boolean) {
+        if (zipFile != null) {
+            toast("Dentro do zip não dá pra criar — extraia primeiro")
+            return
+        }
+        if (folder) {
+            inputDialog("Nova pasta", "", "Nome da pasta") { name ->
+                val dir = File(currentDir, name)
+                if (dir.exists()) toast("Já existe")
+                else if (dir.mkdirs()) {
+                    toast("Pasta criada")
+                    loadDirectory(currentDir)
+                } else toast("Não consegui criar")
+            }
+        } else {
+            inputDialog("Novo arquivo", "", "Ex.: teste.js") { name ->
+                val f = File(currentDir, name)
+                try {
+                    if (f.exists()) toast("Já existe")
+                    else if (f.createNewFile()) {
+                        toast("Arquivo criado")
+                        loadDirectory(currentDir)
+                        if (Utils.isTextFile(f)) startEditor(f)
+                    } else toast("Não consegui criar")
+                } catch (e: Exception) {
+                    toast("Não consegui criar: ${e.message}")
                 }
             }
-            .show()
+        }
     }
 
     private fun showSortDialog() {
@@ -447,83 +1022,82 @@ class MainActivity : Activity() {
             .setTitle("Ordenar / exibir")
             .setItems(options) { _, which ->
                 if (which == 3) showHidden = !showHidden else sortMode = which
-                loadDirectory(currentDir)
+                if (zipFile != null) loadZipInner(zipInner) else loadDirectory(currentDir)
             }
             .show()
     }
 
     private fun showSearchDialog() {
-        inputDialog("Buscar em ${currentDir.name} e subpastas", "", "Parte do nome") { query ->
-            runWithProgress("Buscando...") {
-                val results = mutableListOf<File>()
-                val q = query.lowercase(Locale.ROOT)
-                currentDir.walkTopDown()
-                    .onEnter { showHidden || !it.name.startsWith(".") || it == currentDir }
+        val where = if (zipFile != null) "dentro de ${zipFile!!.name}" else currentDir.name
+        inputDialog("Buscar em $where e subpastas", "", "Parte do nome") { query ->
+            searchQuery = query
+            if (zipFile != null) searchInZip(query) else searchInFolder(query)
+        }
+    }
+
+    private fun searchInFolder(query: String) {
+        val base = currentDir
+        runWithProgress("Buscando...") {
+            val results = mutableListOf<File>()
+            val q = query.lowercase(Locale.ROOT)
+            try {
+                base.walkTopDown()
+                    .onEnter { showHidden || !it.name.startsWith(".") || it == base }
                     .forEach { f ->
-                        if (f != currentDir && f.name.lowercase(Locale.ROOT).contains(q)) {
+                        if (results.size < 500 && f != base &&
+                            f.name.lowercase(Locale.ROOT).contains(q)
+                        ) {
                             results.add(f)
                         }
-                        if (results.size >= 500) return@forEach
                     }
-                runOnUiThread {
-                    searching = true
-                    tvPath.text = "🔍 \"$query\" em ${currentDir.absolutePath} (${results.size})"
-                    items = results.map { f ->
-                        val info = if (f.isDirectory) "📁 ${f.parent ?: ""}"
-                        else "${Utils.formatSize(f.length())} • ${f.parent ?: ""}"
-                        FileItem(f, info)
-                    }
-                    listFiles.adapter = FileAdapter(this, items)
-                    tvEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-                    tvEmpty.text = "Nada encontrado pra \"$query\""
-                }
-            }
-        }
-    }
-
-    // ---------- zip ----------
-
-    private fun showZipDialog(file: File) {
-        val options = arrayOf(
-            "👀 Ver conteúdo", "📂 Extrair aqui",
-            "📁 Extrair em pasta \"${file.nameWithoutExtension}\""
-        )
-        AlertDialog.Builder(this)
-            .setTitle(file.name)
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showZipContents(file)
-                    1 -> extractZip(file, file.parentFile ?: currentDir)
-                    2 -> extractZip(file, File(file.parentFile, file.nameWithoutExtension))
-                }
-            }
-            .show()
-    }
-
-    private fun showZipContents(file: File) {
-        runWithProgress("Lendo zip...") {
-            try {
-                val entries = ZipUtils.listEntries(file)
-                val total = entries.filter { !it.isDirectory }.sumOf { it.size.coerceAtLeast(0) }
-                val text = entries.joinToString("\n") { e ->
-                    if (e.isDirectory) "📁 ${e.name}"
-                    else "📄 ${e.name}  (${Utils.formatSize(e.size.coerceAtLeast(0))})"
-                }
-                runOnUiThread {
-                    AlertDialog.Builder(this)
-                        .setTitle("${file.name} — ${entries.size} itens, ${Utils.formatSize(total)}")
-                        .setMessage(if (text.isEmpty()) "Zip vazio" else text)
-                        .setPositiveButton("Extrair aqui") { _, _ ->
-                            extractZip(file, file.parentFile ?: currentDir)
-                        }
-                        .setNegativeButton("Fechar", null)
-                        .show()
-                }
             } catch (e: Exception) {
-                runOnUiThread { toast("Não consegui ler o zip: ${e.message}") }
+                // pastas protegidas são puladas
+            }
+            runOnUiThread {
+                searching = true
+                tvTitle.text = "🔍 \"$query\""
+                tvPath.text = "em ${base.absolutePath} (${results.size} resultados)"
+                items = results.map { f ->
+                    FileItem(
+                        name = f.name,
+                        isDirectory = f.isDirectory,
+                        size = if (f.isDirectory) 0 else f.length(),
+                        date = f.lastModified(),
+                        file = f,
+                        subtitleOverride = f.parent ?: ""
+                    )
+                }
+                refreshList()
+                tvEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+                tvEmpty.text = "Nada encontrado pra \"$query\""
             }
         }
     }
+
+    private fun searchInZip(query: String) {
+        val q = query.lowercase(Locale.ROOT)
+        val results = zipEntries.filter {
+            it.name.substringAfterLast('/').lowercase(Locale.ROOT).contains(q)
+        }.take(500)
+        searching = true
+        tvTitle.text = "🔍 \"$query\""
+        tvPath.text = "dentro de ${zipFile!!.name} (${results.size} resultados)"
+        items = results.map { e ->
+            FileItem(
+                name = e.name.trimEnd('/').substringAfterLast('/'),
+                isDirectory = e.isDirectory,
+                size = e.size.coerceAtLeast(0),
+                date = e.time,
+                zipEntryPath = e.name,
+                subtitleOverride = e.name
+            )
+        }
+        refreshList()
+        tvEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        tvEmpty.text = "Nada encontrado pra \"$query\""
+    }
+
+    // ---------- operações zip ----------
 
     private fun extractZip(file: File, destDir: File) {
         runWithProgress("Extraindo...") {
@@ -539,23 +1113,127 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun compress(file: File) {
-        val defaultName = file.nameWithoutExtension + ".zip"
-        inputDialog("Compactar em .zip", defaultName, "Nome do zip") { name ->
-            val zipName = if (name.lowercase(Locale.ROOT).endsWith(".zip")) name else "$name.zip"
-            val zipOut = Utils.freeName(file.parentFile ?: currentDir, zipName)
-            runWithProgress("Compactando...") {
-                val ok = ZipUtils.compress(file, zipOut)
+    private fun extractZipPrefix(zip: File, prefix: String, destDir: File) {
+        runWithProgress("Extraindo...") {
+            try {
+                val count = ZipUtils.extractPrefix(zip, prefix, destDir)
                 runOnUiThread {
-                    toast(if (ok) "Criado ${zipOut.name} (${Utils.formatSize(zipOut.length())})"
-                    else "Falhou ao compactar")
-                    loadDirectory(currentDir)
+                    toast("Extraídos $count arquivos em ${destDir.name}")
+                    if (zipFile == null) loadDirectory(currentDir)
                 }
+            } catch (e: Exception) {
+                runOnUiThread { toast("Erro ao extrair: ${e.message}") }
             }
         }
     }
 
+    private fun testZip(file: File) {
+        runWithProgress("Testando ${file.name}...") {
+            val (ok, msg) = ZipUtils.test(file)
+            runOnUiThread {
+                AlertDialog.Builder(this)
+                    .setTitle(if (ok) "✅ Teste do zip" else "❌ Teste do zip")
+                    .setMessage(msg)
+                    .setPositiveButton("Fechar", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun compressTo(file: File, askName: Boolean?) {
+        val defaultName = file.nameWithoutExtension + ".zip"
+        if (askName == true) {
+            inputDialog("Compactar...", defaultName, "Nome do zip") { name ->
+                val zipName =
+                    if (name.lowercase(Locale.ROOT).endsWith(".zip")) name else "$name.zip"
+                doCompress(file, zipName)
+            }
+        } else {
+            doCompress(file, defaultName)
+        }
+    }
+
+    private fun doCompress(file: File, zipName: String) {
+        val zipOut = Utils.freeName(file.parentFile ?: currentDir, zipName)
+        runWithProgress("Compactando...") {
+            val ok = ZipUtils.compress(file, zipOut)
+            runOnUiThread {
+                toast(
+                    if (ok) "Criado ${zipOut.name} (${Utils.formatSize(zipOut.length())})"
+                    else "Falhou ao compactar"
+                )
+                loadDirectory(currentDir)
+            }
+        }
+    }
+
+    /** Escolher pasta destino (Extrair...): navega nas subpastas e confirma. */
+    private fun chooseFolder(start: File, onPick: (File) -> Unit) {
+        var dir = start
+        val list = ListView(this)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(dir.absolutePath)
+            .setView(list)
+            .setPositiveButton("Extrair aqui") { _, _ -> onPick(dir) }
+            .setNeutralButton("⬆ Subir", null)
+            .setNegativeButton("Cancelar", null)
+            .create()
+
+        fun refresh() {
+            dialog.setTitle(dir.absolutePath)
+            val subdirs = (dir.listFiles()?.filter { it.isDirectory } ?: emptyList())
+                .sortedBy { it.name.lowercase(Locale.ROOT) }
+            val names = subdirs.map { "📁 ${it.name}" } +
+                listOf("✏️ Digitar caminho...")
+            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, names)
+            list.setOnItemClickListener { _, _, pos, _ ->
+                if (pos < subdirs.size) {
+                    dir = subdirs[pos]
+                    refresh()
+                } else {
+                    inputDialog("Caminho da pasta destino", dir.absolutePath, "/storage/emulated/0/...") { path ->
+                        val dest = File(path)
+                        dialog.dismiss()
+                        onPick(dest)
+                    }
+                }
+            }
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                dir.parentFile?.let {
+                    dir = it
+                    refresh()
+                }
+            }
+        }
+        refresh()
+        dialog.show()
+    }
+
     // ---------- util ----------
+
+    private fun inputDialog(
+        title: String,
+        initial: String,
+        hint: String,
+        onOk: (String) -> Unit
+    ) {
+        val input = EditText(this).apply {
+            setText(initial)
+            setHint(hint)
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton("OK") { _, _ ->
+                val value = input.text.toString().trim()
+                if (value.isNotEmpty()) onOk(value)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
 
     private fun runWithProgress(message: String, work: () -> Unit) {
         val progress = ProgressDialog.show(this, null, message, true)
