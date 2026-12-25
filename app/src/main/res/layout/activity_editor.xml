@@ -9,7 +9,7 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- topo estilo Acode -->
+        <!-- topo do editor de código -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -115,7 +115,7 @@
             android:padding="8dp"
             android:scrollHorizontally="true"
             android:textColor="@color/text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <!-- linha/coluna -->
         <LinearLayout
@@ -164,7 +164,7 @@
                 android:padding="2dp" />
         </HorizontalScrollView>
 
-        <!-- barra inferior de ferramentas estilo Acode -->
+        <!-- barra inferior de ferramentas do editor -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

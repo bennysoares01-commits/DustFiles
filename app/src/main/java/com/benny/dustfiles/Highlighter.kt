@@ -6,7 +6,7 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import java.util.regex.Pattern
 
-/** Destaque de sintaxe rico estilo Acode, via spans. */
+/** Destaque de sintaxe rico do editor de código, via spans. */
 object Highlighter {
 
     private val COLOR_KEYWORD = Color.parseColor("#F472B6")   // rosa

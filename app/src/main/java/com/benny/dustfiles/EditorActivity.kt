@@ -36,6 +36,21 @@ class EditorActivity : Activity() {
         // (Antes, acima de 500 KB o destaque desligava de vez.)
         private const val FULL_HIGHLIGHT_LIMIT = 60 * 1024
         private const val UNDO_STACK_MAX_CHARS = 2 * 1024 * 1024
+        private const val PREFS_EDITOR = "dust_editor"
+        private const val KEY_WRAP_LINES = "wrap_lines"
+        private const val KEY_VIEW_MODE = "view_mode"
+        private const val KEY_FONT_SP = "font_sp"
+        // Modos: caber na tela (padrão), quebra de linha, livre (zoom manual).
+        private const val MODE_FIT = "fit"
+        private const val MODE_WRAP = "wrap"
+        private const val MODE_FREE = "free"
+        private const val BASE_FONT_SP = 13f
+        // Piso do caber na tela: 3.8sp faz linha de ~160 caracteres
+        // caber inteira num celular comum; linha absurda (minificado)
+        // não desce daqui e nesse caso excepcional passa da tela.
+        // Pinça amplia pra ler; toque duplo volta a caber.
+        private const val MIN_FIT_FONT_SP = 3.8f
+        private const val MAX_FONT_SP = 24f
     }
 
     /** Uma aba aberta: guarda texto, posição, modificado e histórico próprios. */
@@ -54,6 +69,10 @@ class EditorActivity : Activity() {
         var lastSnapshotTime = 0L
         var lastFindQuery = ""
         var lastFindIndex = -1
+        // Zoom lembrado por aba; null = ainda não calculado (caber).
+        var fontSp: Float? = null
+        var manualZoom = false
+        var longestChars = -1
     }
 
     private lateinit var editor: CodeEditText
@@ -72,6 +91,9 @@ class EditorActivity : Activity() {
 
     private var applyingHistory = false
     private var switchingTab = false
+    private var viewMode = MODE_FIT
+    private var baseFontSp = BASE_FONT_SP
+    private var fitRunnable: Runnable? = null
     private val handler = Handler(Looper.getMainLooper())
     private var highlightRunnable: Runnable? = null
     private var scrollHighlightRunnable: Runnable? = null
@@ -104,6 +126,19 @@ class EditorActivity : Activity() {
         findViewById<ImageButton>(R.id.btnSave).setOnClickListener { save() }
         btnScrollFab.setOnClickListener { scrollFab() }
         buildSymbolsBar()
+        // Padrão novo (v3.5): caber na tela — linha inteira numa linha
+        // só, fonte diminui pra caber sem ir pro lado. Escolha do menu
+        // (caber/quebra/livre + fonte) fica salva.
+        val prefs = getSharedPreferences(PREFS_EDITOR, MODE_PRIVATE)
+        viewMode = prefs.getString(KEY_VIEW_MODE, MODE_FIT) ?: MODE_FIT
+        baseFontSp = prefs.getFloat(KEY_FONT_SP, BASE_FONT_SP)
+            .coerceIn(MIN_FIT_FONT_SP, MAX_FONT_SP)
+        editor.onPinchZoom = { factor -> pinchZoom(factor) }
+        editor.onDoubleTapFit = { setViewMode(MODE_FIT) }
+        editor.onSizeChangedFit = {
+            if (viewMode == MODE_FIT && tab?.manualZoom != true) scheduleFit()
+        }
+        applyViewMode()
 
         editor.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -117,6 +152,9 @@ class EditorActivity : Activity() {
                     renderTabs()
                 }
                 snapshotIfNeeded()
+                // Digitou linha mais longa: recabe depois de parar
+                // de digitar (debounce), sem recalcular a cada tecla.
+                if (viewMode == MODE_FIT && !t.manualZoom) scheduleFit(700)
                 scheduleHighlight()
                 updatePosition()
             }
@@ -173,6 +211,135 @@ class EditorActivity : Activity() {
         t.selStart = editor.selectionStart
         t.selEnd = editor.selectionEnd
         t.scrollY = editor.scrollY
+        t.fontSp = editor.fontSizeSp()
+    }
+
+    // ---------- modos de exibição: caber / quebra / livre ----------
+
+    private fun setViewMode(mode: String) {
+        viewMode = mode
+        tab?.manualZoom = false
+        if (mode == MODE_FIT) tab?.fontSp = null
+        getSharedPreferences(PREFS_EDITOR, MODE_PRIVATE).edit()
+            .putString(KEY_VIEW_MODE, mode)
+            .putBoolean(KEY_WRAP_LINES, mode == MODE_WRAP)
+            .apply()
+        applyViewMode()
+        toast(
+            when (mode) {
+                MODE_FIT -> "Caber na tela: linha inteira, sem ir pro lado"
+                MODE_WRAP -> "Quebra de linha ligada"
+                else -> "Zoom livre"
+            }
+        )
+    }
+
+    private fun applyViewMode() {
+        editor.fitMode = viewMode == MODE_FIT
+        editor.setWrap(viewMode == MODE_WRAP)
+        val t = tab
+        when {
+            t?.manualZoom == true && t.fontSp != null ->
+                editor.setFontSizeSp(t.fontSp!!)
+            viewMode == MODE_FIT -> scheduleFit()
+            else -> editor.setFontSizeSp(baseFontSp)
+        }
+        editor.scrollTo(
+            if (viewMode == MODE_FREE) editor.scrollX else 0, editor.scrollY
+        )
+    }
+
+    private fun scheduleFit(delayMs: Long = 30) {
+        fitRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable { fitToScreen() }
+        fitRunnable = r
+        // Post: espera a largura real (rotação/teclado/aba nova).
+        editor.post { handler.postDelayed(r, delayMs) }
+    }
+
+    /**
+     * Fonte pra linha mais longa caber inteira na largura útil.
+     * Arquivo grande: maior linha calculada fora da thread principal,
+     * com fonte provisória enquanto isso — abrir não trava.
+     */
+    private fun fitToScreen() {
+        if (viewMode != MODE_FIT || tab?.manualZoom == true) return
+        val t = tab ?: return
+        if (editor.width <= 0) {
+            scheduleFit()
+            return
+        }
+        val textLen = editor.text?.length ?: 0
+        if (textLen > 200_000) {
+            val forTab = t
+            Thread {
+                val longest = editor.longestLine()
+                runOnUiThread {
+                    if (tab === forTab) applyFitSize(longest)
+                }
+            }.start()
+        } else {
+            applyFitSize(editor.longestLine())
+        }
+    }
+
+    private fun applyFitSize(longest: Pair<String, Int>) {
+        if (viewMode != MODE_FIT || tab?.manualZoom == true) return
+        val t = tab ?: return
+        t.longestChars = longest.second
+        val usable = editor.width - editor.gutterWidthPx() - 12 -
+            editor.paddingRight - 16
+        if (usable <= 0 || longest.second == 0) {
+            editor.fitOverflows = false
+            editor.setFontSizeSp(baseFontSp)
+            t.fontSp = baseFontSp
+            return
+        }
+        // Mede a maior linha uma vez na fonte base e escala linearmente
+        // (monoespaçada: largura proporcional ao tamanho da fonte).
+        val density = resources.displayMetrics.scaledDensity
+        val paint = android.graphics.Paint(editor.paint)
+        paint.textSize = baseFontSp * density
+        val measured = if (longest.first.length >= longest.second) {
+            paint.measureText(longest.first)
+        } else {
+            // Linha truncada na medição: estima pelo caractere.
+            paint.measureText("M") * longest.second
+        }
+        var sp = if (measured > 0) baseFontSp * usable / measured else baseFontSp
+        sp = sp.coerceAtMost(baseFontSp)
+        editor.fitOverflows = sp < MIN_FIT_FONT_SP
+        sp = sp.coerceAtLeast(MIN_FIT_FONT_SP)
+        editor.setFontSizeSp(sp)
+        t.fontSp = sp
+        editor.setWrap(false)
+        if (!editor.fitOverflows) editor.scrollTo(0, editor.scrollY)
+    }
+
+    private fun pinchZoom(factor: Float) {
+        val t = tab ?: return
+        val newSp = (editor.fontSizeSp() * factor)
+            .coerceIn(MIN_FIT_FONT_SP, MAX_FONT_SP)
+        if (newSp == editor.fontSizeSp()) return
+        // Pinça vira zoom manual da aba; toque duplo volta a caber.
+        t.manualZoom = true
+        t.fontSp = newSp
+        if (viewMode == MODE_WRAP) {
+            viewMode = MODE_FREE
+            editor.fitMode = false
+            editor.setWrap(false)
+        }
+        editor.setFontSizeSp(newSp)
+    }
+
+    private fun stepFont(delta: Float) {
+        baseFontSp = (baseFontSp + delta).coerceIn(MIN_FIT_FONT_SP, MAX_FONT_SP)
+        getSharedPreferences(PREFS_EDITOR, MODE_PRIVATE).edit()
+            .putFloat(KEY_FONT_SP, baseFontSp).apply()
+        tab?.manualZoom = false
+        tab?.fontSp = null
+        applyViewMode()
+        toast("Fonte: ${baseFontSp.toInt()}sp")
     }
 
     private fun switchToTab(index: Int) {
@@ -190,11 +357,13 @@ class EditorActivity : Activity() {
         val selEnd = t.selEnd.coerceIn(selStart, t.text.length)
         editor.setSelection(selStart, selEnd)
         editor.post {
-            editor.scrollTo(editor.scrollX, t.scrollY)
+            editor.scrollTo(if (viewMode == MODE_FREE) editor.scrollX else 0, t.scrollY)
             // arquivo grande: colore a faixa onde a aba reabriu
             if (t.text.length > FULL_HIGHLIGHT_LIMIT) scheduleHighlight()
         }
         switchingTab = false
+        // Zoom lembrado por aba; no caber, recalcula pra este arquivo.
+        applyViewMode()
         updateTitle()
         renderTabs()
         scheduleHighlight(immediate = true)
@@ -599,9 +768,15 @@ class EditorActivity : Activity() {
         popup.menu.add("Buscar no texto")
         popup.menu.add("Ir pra linha")
         popup.menu.add(
-            if (editor.wrapLines) "Quebra de linha: ligada (desligar)"
-            else "Quebra de linha: desligada (ligar)"
+            if (viewMode == MODE_FIT) "Caber na tela: ligado"
+            else "Caber na tela (linha inteira, sem ir pro lado)"
         )
+        popup.menu.add(
+            if (viewMode == MODE_WRAP) "Quebra de linha: ligada"
+            else "Quebra de linha"
+        )
+        popup.menu.add("Fonte maior")
+        popup.menu.add("Fonte menor")
         popup.menu.add("Renomear arquivo")
         popup.menu.add("Fechar esta aba")
         popup.setOnMenuItemClickListener { mi ->
@@ -611,13 +786,10 @@ class EditorActivity : Activity() {
                 title == "Salvar como..." -> saveAs()
                 title == "Buscar no texto" -> showFindDialog()
                 title == "Ir pra linha" -> showGotoDialog()
-                title.startsWith("Quebra de linha") -> {
-                    editor.setWrap(!editor.wrapLines)
-                    toast(
-                        if (editor.wrapLines) "Quebra de linha ligada"
-                        else "Quebra de linha desligada"
-                    )
-                }
+                title.startsWith("Caber na tela") -> setViewMode(MODE_FIT)
+                title.startsWith("Quebra de linha") -> setViewMode(MODE_WRAP)
+                title == "Fonte maior" -> stepFont(1f)
+                title == "Fonte menor" -> stepFont(-1f)
                 title == "Renomear arquivo" -> renameCurrent()
                 title == "Fechar esta aba" -> closeTab(activeIndex)
             }
@@ -735,10 +907,10 @@ class EditorActivity : Activity() {
         val maxScroll = (layout.height - editor.height + editor.paddingTop +
             editor.paddingBottom).coerceAtLeast(0)
         if (editor.scrollY >= maxScroll - 10 && maxScroll > 0) {
-            editor.scrollTo(editor.scrollX, 0)
+            editor.scrollTo(if (viewMode == MODE_FREE) editor.scrollX else 0, 0)
             editor.setSelection(0)
         } else {
-            editor.scrollTo(editor.scrollX, maxScroll)
+            editor.scrollTo(if (viewMode == MODE_FREE) editor.scrollX else 0, maxScroll)
             editor.setSelection(editor.text?.length ?: 0)
         }
         updateFabIcon()
@@ -831,7 +1003,7 @@ class EditorActivity : Activity() {
             val layout = editor.layout ?: return@post
             val line = layout.getLineForOffset(index)
             val y = layout.getLineTop(line) - editor.height / 3
-            editor.scrollTo(editor.scrollX, y.coerceAtLeast(0))
+            editor.scrollTo(if (viewMode == MODE_FREE) editor.scrollX else 0, y.coerceAtLeast(0))
         }
     }
 

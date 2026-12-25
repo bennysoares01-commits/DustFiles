@@ -193,7 +193,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Permissão de arquivos")
             .setMessage(
-                "Pra ver todas as pastas do celular (igual ao ZArchiver), o DustFiles " +
+                "Pra ver todas as pastas do celular, o DustFiles " +
                     "precisa da permissão \"Acesso a todos os arquivos\".\n\n" +
                     "Toque em Permitir e ative a chave na tela seguinte."
             )
@@ -281,7 +281,7 @@ class MainActivity : Activity() {
         return if (path.contains("/Android/data") || path.contains("/Android/obb")) {
             "O Android bloqueia o acesso direto a ${dir.name} " +
                 "pra outros apps (proteção do sistema).\n\n" +
-                "Isso acontece no ZArchiver também. As pastas em Android/media " +
+                "Isso é proteção do próprio Android. As pastas em Android/media " +
                 "(ex.: com.whatsapp) abrem normal."
         } else if (!hasStoragePermission()) {
             "Sem permissão pra ver os arquivos.\nFeche e abra o app pra conceder."
@@ -611,7 +611,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // ---------- menu inferior estilo ZArchiver ----------
+    // ---------- menu inferior de ações ----------
 
     private fun showBottomMenu(title: String, options: List<String>, onPick: (String) -> Unit) {
         val dialog = Dialog(this)

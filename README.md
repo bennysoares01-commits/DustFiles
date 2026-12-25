@@ -1,13 +1,40 @@
 # DustFiles
 
-Gerenciador de arquivos + editor de código num app só — estilo **ZArchiver + Acode**,
+Gerenciador de arquivos + editor de código num app só,
 nas cores azul/preto. Feito pra mexer nos bots (JS) direto do celular, sem ficar
 trocando de app.
 
-**Criador: Benny** • Versão 3.3.0
+**Criador: Benny** • Versão 3.6.0
+
+> **v3.6.0** — App com identidade própria: textos de entrada, avisos
+> e documentação sem menção a outros apps; só DustFiles, DustRadio
+> e DustMusic, criador Benny. Nenhuma mudança de comportamento.
+>
 
 
-> **v3.3.0** — **DustMusic estilo LarkPlayer**: abas em pílulas
+> **v3.5.0** — **Editor "Caber na tela"** (padrão novo): cada linha do
+> código fica **inteira numa linha só**, sem quebrar e sem rolar pro
+> lado — a fonte diminui sozinha pra linha mais longa caber na largura
+> da tela. Linha normal de bot (até ~120-160 caracteres) cabe inteira;
+> o piso é **3,8sp** (pinça amplia pra ler): linha absurda (código minificado) não desce disso e
+> nesse caso excepcional pode passar da tela. **Pinça** aumenta/diminui
+> a fonte (zoom lembrado por aba) e **toque duplo** volta a caber na
+> tela. No menu do editor: "Caber na tela", "Quebra de linha" e
+> "Fonte maior/menor" — a escolha fica salva. Código gigante não trava:
+> a maior linha é achada numa passada só (fora da tela principal em
+> arquivo enorme) e o destaque continua só na faixa visível.
+>
+> **v3.4.0** — **Editor sem ir pro lado**: a quebra de linha vem
+> **ligada por padrão** — linha longa quebra visualmente na largura da
+> tela e a rolagem é só pra baixo. Número de linha aparece só na
+> primeira linha visual de cada parágrafo (continuação sem número),
+> guias de indentação e destaque seguem corretos, e a fonte do código
+> diminuiu um pouco (14sp para 13sp) pra caber mais sem ficar ilegível.
+> No menu do editor dá pra desligar a quebra (linha inteira rolando pro
+> lado); a escolha fica salva. Arquivo gigante continua rápido:
+> destaque só da faixa visível e números pelo cache, como antes.
+>
+> **v3.3.0** — **DustMusic completo**: abas em pílulas
 > Vídeos | Músicas | Playlists | Pastas | Artistas | Álbuns com
 > deslize pro lado trocando de aba; aba Vídeos toca os vídeos do
 > aparelho; playlists corrigidas (adicionar pela tela cheia e voltar
@@ -57,7 +84,7 @@ trocando de app.
 
 ## O que ele faz
 
-### Gerenciador (estilo ZArchiver)
+### Gerenciador de arquivos
 - Lista densa: ícone/miniatura, nome, **data** embaixo, à direita **`<DIR>`** pra pasta
   e o **tamanho (KB/MB/GB)** pra arquivo; item **`..`** pra voltar
 - Título = nome da pasta, subtítulo = caminho (`/storage/emulated/0/...`)
@@ -67,7 +94,7 @@ trocando de app.
 - Botão flutuante **+** azul pra novo arquivo/pasta
 - **Miniaturas reais** de imagens e vídeos, ícone do APK, dimensões da imagem e
   duração de áudio/vídeo no subtítulo
-- **Segurar** abre menu inferior estilo ZArchiver: Abrir, Compactar para `*.zip`,
+- **Segurar** abre menu inferior de ações: Abrir, Compactar para `*.zip`,
   Compactar..., renomear, copiar, recortar, apagar, propriedades, compartilhar
 - **ZIP navegável**: tocar num `.zip` abre ele **como se fosse pasta** (entra nas
   subpastas, volta com `..`); a barra inferior mostra
@@ -85,7 +112,7 @@ trocando de app.
   do sistema; **APK instala** tocando nele; desconhecido oferece abrir como texto
   ou com outro app
 
-### Editor (estilo Acode, azul/preto)
+### Editor de código (azul/preto)
 - **Abas** de vários arquivos abertos (JS/XML/etc,  pra fechar, aba ativa com linha
   azul embaixo), cada uma guardando texto, posição e modificado
 - Topo:  menu, nome do arquivo, caminho embaixo,  renomear, ▶ executar
@@ -93,7 +120,9 @@ trocando de app.
   ⋮ menu
 - **Números de linha**, **guias de indentação** verticais discretas, **cores de
   sintaxe ricas** (palavras-chave rosa, strings, comentários azul-acinzentado,
-  funções verde, propriedades ciano), quebra de linha opcional
+  funções verde, propriedades ciano), **quebra de linha ligada por
+  padrão** (código cabe na tela, rolagem só vertical; desligável no
+  menu do editor, com a escolha salva)
 - Barra inferior: ⋯, ⇥ Tab (insere/identa seleção), **SHIFT** (fileira de símbolos
   `{ } ( ) ; = =>`...), desfazer, refazer, buscar, salvar, ⋮
 - Botão flutuante redondo pra rolar pro fim/início do arquivo
@@ -144,8 +173,8 @@ trocando de app.
 
 ## Primeira abertura: permissão de todos os arquivos
 
-Na primeira vez o app pede a permissão **"Acesso a todos os arquivos"**
-(igual ao ZArchiver). Toque em **Permitir** e ative a chave na tela de configurações
+Na primeira vez o app pede a permissão **"Acesso a todos os arquivos"**.
+Toque em **Permitir** e ative a chave na tela de configurações
 que abrir. Sem isso ele não enxerga as pastas do celular.
 Se pular sem querer, feche e abra o app de novo que ele pede outra vez.
 Pra instalar APK por dentro dele, o Android pode pedir também
@@ -163,7 +192,7 @@ Pra instalar APK por dentro dele, o Android pode pedir também
   da Radio Browser (fonte pública), então alguma estação pode estar morta ou
   com nome/capa errados; **capa nem sempre existe** (na DustMusic também: só
   aparece se o arquivo tiver capa embutida)
-- Editor: destaque de sintaxe por regras (não é o Acode completo) e **sem as
+- Editor: destaque de sintaxe por regras próprias e **sem as
   setinhas de recolher bloco** (fold) por enquanto. Executar código (▶) ainda não
   roda no app — vem no app de rodar bots.
 - Salvar arquivo aberto de dentro de um zip grava uma **cópia fora** do zip
