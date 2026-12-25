@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootMusic"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
@@ -13,7 +14,7 @@
         android:orientation="horizontal"
         android:paddingStart="2dp"
         android:paddingTop="6dp"
-        android:paddingEnd="2dp"
+        android:paddingEnd="10dp"
         android:paddingBottom="6dp">
 
         <ImageButton
@@ -21,7 +22,7 @@
             android:layout_width="44dp"
             android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@null"
+            android:contentDescription="Voltar"
             android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_back" />
@@ -50,6 +51,20 @@
                 android:textColor="@color/muted"
                 android:textSize="12sp" />
         </LinearLayout>
+
+        <Button
+            android:id="@+id/btnToggleHidden"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_tab_pill_inactive"
+            android:minWidth="0dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="Mostrar escondidas"
+            android:textAllCaps="false"
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -66,7 +81,7 @@
             android:id="@+id/etMusicSearch"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@color/surface2"
+            android:background="@drawable/bg_art_placeholder"
             android:hint="Buscar música, artista ou álbum"
             android:imeOptions="actionSearch"
             android:inputType="text"
@@ -80,68 +95,116 @@
             android:textSize="14sp" />
     </LinearLayout>
 
-    <LinearLayout
+    <!-- Abas pílulas roláveis, nesta ordem:
+         Vídeos | Músicas | Playlists | Pastas | Artistas | Álbuns -->
+    <HorizontalScrollView
+        android:id="@+id/tabsScroll"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/surface"
-        android:orientation="horizontal">
+        android:fillViewport="false"
+        android:scrollbars="none">
 
-        <Button
-            android:id="@+id/btnTabSongs"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_weight="1"
-            android:text="Músicas"
-            android:textAllCaps="false"
-            android:textColor="@color/accent"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="10dp">
 
-        <Button
-            android:id="@+id/btnTabAlbums"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_weight="1"
-            android:text="Álbuns"
-            android:textAllCaps="false"
-            android:textColor="@color/muted"
-            android:textSize="14sp" />
+            <Button
+                android:id="@+id/btnTabVideos"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_tab_pill_inactive"
+                android:minWidth="0dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="Vídeos"
+                android:textAllCaps="false"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
 
-        <Button
-            android:id="@+id/btnTabArtists"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_weight="1"
-            android:text="Artistas"
-            android:textAllCaps="false"
-            android:textColor="@color/muted"
-            android:textSize="14sp" />
+            <Button
+                android:id="@+id/btnTabSongs"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_tab_pill_active"
+                android:minWidth="0dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="Músicas"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btnTabFolders"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_weight="1"
-            android:text="Pastas"
-            android:textAllCaps="false"
-            android:textColor="@color/muted"
-            android:textSize="13sp" />
+            <Button
+                android:id="@+id/btnTabPlaylists"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_tab_pill_inactive"
+                android:minWidth="0dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="Playlists"
+                android:textAllCaps="false"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
 
-        <Button
-            android:id="@+id/btnTabPlaylists"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_weight="1"
-            android:text="Playlists"
-            android:textAllCaps="false"
-            android:textColor="@color/muted"
-            android:textSize="13sp" />
-    </LinearLayout>
+            <Button
+                android:id="@+id/btnTabFolders"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_tab_pill_inactive"
+                android:minWidth="0dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="Pastas"
+                android:textAllCaps="false"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnTabArtists"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_tab_pill_inactive"
+                android:minWidth="0dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="Artistas"
+                android:textAllCaps="false"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnTabAlbums"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_tab_pill_inactive"
+                android:minWidth="0dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="Álbuns"
+                android:textAllCaps="false"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
     <Button
         android:id="@+id/btnPlaylistAction"
@@ -150,8 +213,8 @@
         android:layout_marginStart="14dp"
         android:layout_marginTop="8dp"
         android:layout_marginEnd="14dp"
-        android:background="@color/accent_dark"
-        android:text="Nova playlist"
+        android:background="@drawable/bg_tab_pill_active"
+        android:text="+ Nova playlist"
         android:textAllCaps="false"
         android:textColor="#FFFFFF"
         android:textSize="14sp"
@@ -161,8 +224,9 @@
     <LinearLayout
         android:id="@+id/boxMusicEmpty"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_horizontal"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
         android:orientation="vertical"
         android:padding="24dp"
         android:visibility="gone">
@@ -180,7 +244,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:background="@color/accent_dark"
+            android:background="@drawable/bg_tab_pill_active"
             android:paddingStart="22dp"
             android:paddingTop="10dp"
             android:paddingEnd="22dp"
@@ -199,7 +263,10 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:divider="@color/divider"
-        android:dividerHeight="1dp" />
+        android:dividerHeight="1dp"
+        android:fastScrollAlwaysVisible="false"
+        android:fastScrollEnabled="true"
+        android:fastScrollThumbDrawable="@drawable/bg_fastscroll_thumb" />
 
     <LinearLayout
         android:id="@+id/panelNow"
@@ -223,7 +290,7 @@
                 android:id="@+id/ivNowArt"
                 android:layout_width="64dp"
                 android:layout_height="64dp"
-                android:background="@color/surface2"
+                android:background="@drawable/bg_art_placeholder"
                 android:contentDescription="@null"
                 android:scaleType="centerCrop"
                 android:src="@drawable/ic_album" />
@@ -260,7 +327,7 @@
                 android:layout_width="44dp"
                 android:layout_height="48dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@null"
+                android:contentDescription="Favoritar"
                 android:padding="12dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_star" />
@@ -312,7 +379,7 @@
                 android:layout_weight="1"
                 android:alpha="0.45"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@null"
+                android:contentDescription="Aleatório"
                 android:padding="13dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_shuffle" />
@@ -323,7 +390,7 @@
                 android:layout_height="52dp"
                 android:layout_weight="1"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@null"
+                android:contentDescription="Anterior"
                 android:padding="13dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_prev" />
@@ -334,7 +401,7 @@
                 android:layout_height="56dp"
                 android:layout_weight="1"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@null"
+                android:contentDescription="Tocar ou pausar"
                 android:padding="12dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_pause" />
@@ -345,7 +412,7 @@
                 android:layout_height="52dp"
                 android:layout_weight="1"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@null"
+                android:contentDescription="Próxima"
                 android:padding="13dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_next" />
@@ -363,7 +430,7 @@
                     android:layout_height="36dp"
                     android:alpha="0.45"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@null"
+                    android:contentDescription="Repetir"
                     android:padding="7dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_repeat" />

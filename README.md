@@ -4,9 +4,25 @@ Gerenciador de arquivos + editor de código num app só — estilo **ZArchiver +
 nas cores azul/preto. Feito pra mexer nos bots (JS) direto do celular, sem ficar
 trocando de app.
 
-**Criador: Benny** • Versão 3.2.0
+**Criador: Benny** • Versão 3.3.0
 
 
+> **v3.3.0** — **DustMusic estilo LarkPlayer**: abas em pílulas
+> Vídeos | Músicas | Playlists | Pastas | Artistas | Álbuns com
+> deslize pro lado trocando de aba; aba Vídeos toca os vídeos do
+> aparelho; playlists corrigidas (adicionar pela tela cheia e voltar
+> não mostra mais playlist vazia — tudo relê e grava na hora), com
+> "Músicas curtidas" e "Recentemente tocado" automáticas, capa,
+> contagem e prévia; selo LETRA na lista; mini-player arrasta pra
+> cima pra expandir e pra baixo pra fechar; tela cheia arrasta pra
+> baixo pra minimizar; menu da música em folha inferior com
+> Adicionar à Playlist, Compartilhar, Visualizador, Velocidade
+> (0.5x-2x), Definir como toque, Timer, Esconder e Excluir, além de
+> editar título/artista/álbum; tela de letra cheia com rolagem
+> automática (.lrc sincronizado ou letra embutida, sem busca online).
+> Visualizador real pede permissão de microfone (só pra medir o
+> áudio); sem ela, mostra animação aproximada avisada na tela.
+>
 > **v3.2.0** — Correções do teste no aparelho: a **capa da música**
 > agora aparece na tela cheia do DustMusic (e no fundo desfocado,
 > na lista, no mini-player e na notificação, tudo pelo mesmo

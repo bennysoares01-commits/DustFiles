@@ -3,7 +3,7 @@
     android:id="@+id/miniPlayer"
     android:layout_width="match_parent"
     android:layout_height="64dp"
-    android:background="@color/surface2"
+    android:background="@drawable/bg_mini_player"
     android:clickable="true"
     android:elevation="8dp"
     android:focusable="true"
@@ -18,6 +18,8 @@
         android:id="@+id/miniArt"
         android:layout_width="48dp"
         android:layout_height="48dp"
+        android:background="@drawable/bg_mini_art"
+        android:clipToOutline="true"
         android:contentDescription="@null"
         android:scaleType="centerCrop"
         android:src="@drawable/ic_music" />
@@ -48,6 +50,17 @@
             android:textColor="@color/muted"
             android:textSize="12sp" />
     </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/miniRepeat"
+        android:layout_width="40dp"
+        android:layout_height="48dp"
+        android:alpha="0.45"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Repetir"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_repeat" />
 
     <ImageButton
         android:id="@+id/miniPlayPause"

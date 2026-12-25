@@ -29,6 +29,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -99,6 +100,19 @@ class PlayerService : Service() {
         @Volatile
         private var stateRepeat: Int = 0
 
+        // Velocidade escolhida para música (rádio sempre toca a 1x,
+        // sem apagar esta escolha). Carregada do MusicStore ao subir
+        // o serviço e a cada playQueue.
+        @Volatile
+        private var stateSpeed: Float = 1f
+
+        // Timer para dormir: minutos > 0, -1 = fim da música, 0 = desligado.
+        @Volatile
+        private var stateSleepMinutes: Int = 0
+
+        private var sleepRunnable: Runnable? = null
+        private var sleepAppContext: Context? = null
+
         // Fila pendente entregue pelo playQueue e consumida no onStartCommand.
         @Volatile
         private var pendingItems: List<PlayItem>? = null
@@ -125,6 +139,23 @@ class PlayerService : Service() {
         /** 0 = desligado, 1 = repetir a fila, 2 = repetir a atual. */
         val repeatMode: Int
             get() = stateRepeat
+
+        /** Velocidade escolhida para música (rádio toca a 1x mesmo assim). */
+        val playbackSpeed: Float
+            get() = stateSpeed
+
+        /** Timer: minutos restantes programados, -1 = fim da música, 0 = desligado. */
+        val sleepTimerMinutes: Int
+            get() = stateSleepMinutes
+
+        /** Rótulo do timer para a tela, ou null se desligado. */
+        val sleepTimerLabel: String?
+            get() = when {
+                stateSleepMinutes > 0 ->
+                    "Timer: " + stateSleepMinutes + " min"
+                stateSleepMinutes < 0 -> "Timer: fim da música"
+                else -> null
+            }
 
         /** Fila atual (para a tela de fila do DustMusic). */
         val queueItems: List<PlayItem>
@@ -156,6 +187,10 @@ class PlayerService : Service() {
                     Toast.LENGTH_SHORT
                 ).show()
                 return
+            }
+            try {
+                stateSpeed = MusicStore.speed(context)
+            } catch (e: Exception) {
             }
             pendingItems = items
             pendingIndex = index.coerceIn(0, items.lastIndex)
@@ -259,6 +294,116 @@ class PlayerService : Service() {
             }
         }
 
+        /**
+         * Velocidade da música (0.5x a 2x na tela). Persiste no
+         * MusicStore e aplica já no ExoPlayer; rádio continua a 1x
+         * sem apagar a escolha.
+         */
+        fun setSpeed(context: Context, speed: Float) {
+            val clean = if (speed.isNaN() || speed <= 0f) 1f
+            else speed.coerceIn(0.25f, 4f)
+            stateSpeed = clean
+            try {
+                MusicStore.saveSpeed(context, clean)
+            } catch (e: Exception) {
+            }
+            serviceRef?.applySpeedInternal()
+            notifyListeners()
+        }
+
+        /**
+         * Timer para dormir. [minutes] > 0 agenda a parada; com
+         * [endOfTrack] para quando a música atual acabar (transição
+         * automática ou fim da fila); minutes = 0 e endOfTrack = false
+         * cancela. Ao vencer: toast e stopEverything (some notificação
+         * e mini-player, como o X).
+         */
+        fun setSleepTimer(context: Context, minutes: Int, endOfTrack: Boolean) {
+            sleepAppContext = context.applicationContext
+            sleepRunnable?.let { mainHandler.removeCallbacks(it) }
+            sleepRunnable = null
+            when {
+                endOfTrack -> stateSleepMinutes = -1
+                minutes > 0 -> {
+                    stateSleepMinutes = minutes
+                    val runnable = Runnable { fireSleepTimer(false) }
+                    sleepRunnable = runnable
+                    mainHandler.postDelayed(runnable, minutes.toLong() * 60_000L)
+                }
+                else -> stateSleepMinutes = 0
+            }
+            notifyListeners()
+        }
+
+        private fun fireSleepTimer(endOfTrack: Boolean) {
+            sleepRunnable?.let { mainHandler.removeCallbacks(it) }
+            sleepRunnable = null
+            stateSleepMinutes = 0
+            val service = serviceRef
+            if (service != null) {
+                service.sleepTimerFired(endOfTrack)
+            } else {
+                stateItem = null
+                statePlaying = false
+                stateBuffering = false
+                sleepAppContext?.let { ctx ->
+                    Toast.makeText(
+                        ctx,
+                        "Timer encerrado. Reprodução parada.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                notifyListeners()
+            }
+        }
+
+        private fun clearSleepTimer() {
+            sleepRunnable?.let { mainHandler.removeCallbacks(it) }
+            sleepRunnable = null
+            stateSleepMinutes = 0
+        }
+
+        /**
+         * Tira a música [id] da fila (ExoPlayer e lista). Se era a
+         * atual, avança para a próxima (mantendo tocar/pausado);
+         * se a fila esvaziar, para tudo.
+         */
+        fun removeFromQueue(context: Context, id: String) {
+            val service = serviceRef
+            if (service != null) {
+                service.removeFromQueueInternal(id)
+                return
+            }
+            pendingItems = pendingItems?.filter { it.id != id }
+            if (stateItem?.id == id) {
+                stateItem = null
+                statePlaying = false
+                stateBuffering = false
+                notifyListeners()
+            }
+        }
+
+        /**
+         * Atualiza título/artista/álbum da música atual na fila, no
+         * estado público, na notificação e na sessão de mídia.
+         */
+        fun updateCurrentMeta(
+            context: Context,
+            title: String,
+            artist: String,
+            album: String
+        ) {
+            val service = serviceRef
+            if (service != null) {
+                service.updateMetaInternal(title, artist, album)
+            } else {
+                stateItem = stateItem?.copy(
+                    title = title, subtitle = artist, album = album
+                )
+                notifyListeners()
+            }
+        }
+
         /** Listener chamado na thread principal a cada mudança de estado. */
         fun addListener(l: () -> Unit) {
             if (!listeners.contains(l)) listeners.add(l)
@@ -304,6 +449,8 @@ class PlayerService : Service() {
     private var queue: List<PlayItem> = emptyList()
     private var index: Int = -1
     private var consecutiveErrors: Int = 0
+    private var lastRecentId: String? = null
+    private var lastRecentAtMs: Long = 0L
 
     private lateinit var session: MediaSession
     private var resumeOnGain: Boolean = false
@@ -328,6 +475,10 @@ class PlayerService : Service() {
     override fun onCreate() {
         super.onCreate()
         serviceRef = this
+        try {
+            stateSpeed = MusicStore.speed(this)
+        } catch (e: Exception) {
+        }
         createChannel()
 
         session = MediaSession(this, "DustFilesPlayer")
@@ -436,6 +587,7 @@ class PlayerService : Service() {
     }
 
     override fun onDestroy() {
+        clearSleepTimer()
         try {
             unregisterReceiver(noisyReceiver)
         } catch (e: Exception) {
@@ -483,6 +635,7 @@ class PlayerService : Service() {
         exo.setWakeMode(C.WAKE_MODE_NETWORK)
         exo.addListener(playerListener)
         player = exo
+        applySpeedInternal()
         return exo
     }
 
@@ -522,6 +675,17 @@ class PlayerService : Service() {
                 stateItem = queue[newIndex]
                 completed = false
             }
+            applySpeedInternal()
+            // Timer "fim da música": a troca automática significa que a
+            // música anterior acabou; para em vez de seguir a fila.
+            if (stateSleepMinutes < 0 &&
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                stateItem?.isRadio != true
+            ) {
+                fireSleepTimer(true)
+                return
+            }
+            stateItem?.let { markRecent(it) }
             refreshUi()
         }
 
@@ -547,15 +711,16 @@ class PlayerService : Service() {
         0
     }
 
-    private fun playAt(newIndex: Int) {
+    private fun playAt(newIndex: Int, autoplay: Boolean = true) {
         if (queue.isEmpty()) return
         index = newIndex.coerceIn(0, queue.lastIndex)
         val item = queue[index]
         stateItem = item
-        wantPlay = true
+        wantPlay = autoplay
         completed = false
-        statePlaying = true
+        statePlaying = autoplay
         stateBuffering = true
+        markRecent(item)
         // Notificação/mini-player na hora, antes de o stream responder.
         refreshUi()
 
@@ -574,8 +739,9 @@ class PlayerService : Service() {
             }
             exo.shuffleModeEnabled = stateShuffle
             exo.setMediaItems(mediaItems, index, 0L)
+            applySpeedInternal()
             exo.prepare()
-            exo.playWhenReady = true
+            exo.playWhenReady = autoplay
             if (item.isRadio) acquireLocks()
         } catch (e: Exception) {
             // Falha ao montar o player: avisa e fica pausado na tela,
@@ -597,6 +763,10 @@ class PlayerService : Service() {
 
     private fun onEnded() {
         val item = stateItem ?: return
+        if (stateSleepMinutes < 0 && !item.isRadio) {
+            fireSleepTimer(true)
+            return
+        }
         completed = true
         wantPlay = false
         statePlaying = false
@@ -730,7 +900,104 @@ class PlayerService : Service() {
         notifyListeners()
     }
 
+    // ---------- velocidade / timer / fila / metadados ----------
+
+    /** Rádio sempre a 1x; música usa a velocidade escolhida. */
+    private fun effectiveSpeed(): Float =
+        if (stateItem?.isRadio == true) 1f else stateSpeed
+
+    internal fun applySpeedInternal() {
+        try {
+            player?.playbackParameters =
+                PlaybackParameters(effectiveSpeed(), 1f)
+        } catch (e: Exception) {
+        }
+        updateSessionState()
+    }
+
+    internal fun sleepTimerFired(endOfTrack: Boolean) {
+        Toast.makeText(
+            this,
+            if (endOfTrack) "Timer: fim da música. Reprodução parada."
+            else "Timer encerrado. Reprodução parada.",
+            Toast.LENGTH_LONG
+        ).show()
+        stopEverything()
+    }
+
+    internal fun removeFromQueueInternal(id: String) {
+        if (queue.none { it.id == id }) {
+            if (stateItem?.id == id) stopEverything()
+            return
+        }
+        val wasCurrent = stateItem?.id == id
+        val wasPlaying = wantPlay
+        val oldIndex = index
+        val survivors = queue.filter { it.id != id }
+        if (survivors.isEmpty()) {
+            stopEverything()
+            return
+        }
+        if (wasCurrent) {
+            // Próxima sobrevivente depois da atual; se não houver,
+            // a última da fila. Mantém tocar/pausado como estava.
+            val nextPos = queue.take(oldIndex.coerceAtLeast(0))
+                .count { it.id != id }
+            queue = survivors
+            playAt(nextPos.coerceIn(0, survivors.lastIndex), wasPlaying)
+            return
+        }
+        // Não era a atual: tira só os itens do ExoPlayer, sem
+        // interromper o que está tocando.
+        val exo = player
+        if (exo != null) {
+            try {
+                val positions = queue.indices
+                    .filter { queue[it].id == id }
+                    .sortedDescending()
+                for (pos in positions) {
+                    if (pos < exo.mediaItemCount) exo.removeMediaItem(pos)
+                }
+            } catch (e: Exception) {
+            }
+        }
+        val removedBefore = queue.take(oldIndex.coerceAtLeast(0))
+            .count { it.id == id }
+        queue = survivors
+        index = (oldIndex - removedBefore).coerceIn(0, survivors.lastIndex)
+        stateItem = survivors[index]
+        refreshUi()
+    }
+
+    internal fun updateMetaInternal(title: String, artist: String, album: String) {
+        val current = stateItem ?: return
+        queue = queue.map { item ->
+            if (item.id == current.id) {
+                item.copy(title = title, subtitle = artist, album = album)
+            } else {
+                item
+            }
+        }
+        stateItem = current.copy(title = title, subtitle = artist, album = album)
+        artCacheKey = null
+        refreshUi()
+    }
+
+    /** Registra a música nos recentes (nunca rádio, sem duplicar o início). */
+    private fun markRecent(item: PlayItem) {
+        if (item.isRadio || item.id.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (item.id == lastRecentId && now - lastRecentAtMs < 2000L) return
+        lastRecentId = item.id
+        lastRecentAtMs = now
+        try {
+            MusicStore.addRecent(this, item.id)
+        } catch (e: Exception) {
+        }
+    }
+
     private fun stopEverything() {
+        clearSleepTimer()
         foregroundErrorShown = false
         wantPlay = false
         resumeOnGain = false
@@ -993,7 +1260,10 @@ class PlayerService : Service() {
         val builder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, item.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, item.subtitle)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM, appName(item))
+            .putString(
+                MediaMetadata.METADATA_KEY_ALBUM,
+                if (item.album.isNotBlank()) item.album else appName(item)
+            )
             .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, item.title)
             .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, item.subtitle)
             .putLong(
@@ -1035,7 +1305,7 @@ class PlayerService : Service() {
             .setState(
                 state,
                 position,
-                if (state == PlaybackState.STATE_PLAYING) 1f else 0f
+                if (state == PlaybackState.STATE_PLAYING) effectiveSpeed() else 0f
             )
             .build()
         try {

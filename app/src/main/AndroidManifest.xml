@@ -23,6 +23,13 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- DustMusic: músicas do aparelho (Android 13+) -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- DustMusic: aba Vídeos (Android 13+) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- Visualizador de música (opcional, pedido na hora com explicação) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Definir música como toque (usuário libera em Configurações) -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:allowBackup="true"
@@ -66,6 +73,17 @@
             android:name=".NowPlayingActivity"
             android:exported="false"
             android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity
+            android:name=".LyricsActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity
+            android:name=".VideoActivity"
+            android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <service
