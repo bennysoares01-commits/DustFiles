@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Editable
 import android.text.TextWatcher
@@ -23,6 +24,9 @@ import android.widget.EditText
  * - Quebra de linha (wrap): linha longa quebra na largura da tela.
  * - Livre/zoom manual: linha inteira, rolando pro lado se passar.
  * Pinça ajusta a fonte; toque duplo volta a caber na tela.
+ * Barra de rolagem rápida própria na direita: polegar proporcional ao
+ * arquivo, aparece ao rolar e some parado; arrastar o polegar (ou tocar
+ * na faixa da borda) vai e volta pelo código inteiro, com balão "Ln X".
  */
 class CodeEditText @JvmOverloads constructor(
     context: Context,
@@ -42,7 +46,40 @@ class CodeEditText @JvmOverloads constructor(
         strokeWidth = 1f
     }
     private val rect = Rect()
+    private val thumbRect = RectF()
+    private val bubbleRect = RectF()
+    private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38BDF8")
+    }
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38BDF8")
+    }
+    private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#182842")
+    }
+    private val bubbleTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E6EDF7")
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
     private var gutterWidth = 0
+
+    // Barra de rolagem rápida: alfa 0..1 (some parado), arrasto do polegar.
+    private var scrollbarAlpha = 0f
+    private var draggingThumb = false
+    private var dragGrabOffset = 0f
+    private val fadeRunnable = object : Runnable {
+        override fun run() {
+            if (draggingThumb) return
+            scrollbarAlpha = (scrollbarAlpha - 0.08f).coerceAtLeast(0f)
+            invalidate()
+            if (scrollbarAlpha > 0f) postDelayed(this, 30)
+        }
+    }
+    private val hideRunnable = Runnable {
+        removeCallbacks(fadeRunnable)
+        post(fadeRunnable)
+    }
 
     // Cache de offsets de início de cada linha lógica (depois de cada '\n').
     // Reconstruído preguiçosamente no próximo draw depois de uma edição:
@@ -92,12 +129,16 @@ class CodeEditText @JvmOverloads constructor(
         isHorizontalScrollBarEnabled = false
         breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
-        isVerticalScrollBarEnabled = true
+        // Barra própria (arrastável, com balão de linha) no lugar da nativa.
+        isVerticalScrollBarEnabled = false
+        // Respiro na direita pro código não ficar embaixo do polegar.
+        setPadding(paddingLeft, paddingTop, dp(18f), paddingBottom)
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 lineStartsDirty = true
+                showScrollbar()
             }
         })
     }
@@ -163,6 +204,71 @@ class CodeEditText @JvmOverloads constructor(
 
     fun fontSizeSp(): Float =
         textSize / resources.displayMetrics.scaledDensity
+
+    private fun dp(v: Float): Int =
+        (v * resources.displayMetrics.density).toInt()
+
+    /** Mostra a barra e agenda sumir depois de parado (1,2s). */
+    fun showScrollbar() {
+        if (maxScrollY() <= 0) return
+        removeCallbacks(hideRunnable)
+        removeCallbacks(fadeRunnable)
+        if (scrollbarAlpha < 1f) {
+            scrollbarAlpha = 1f
+            invalidate()
+        }
+        if (!draggingThumb) postDelayed(hideRunnable, 1200)
+    }
+
+    private fun contentHeight(): Int {
+        val l = layout ?: return height
+        return l.height + paddingTop + paddingBottom
+    }
+
+    private fun maxScrollY(): Int =
+        (contentHeight() - height).coerceAtLeast(0)
+
+    /** Retângulo do polegar em coordenadas da tela (sem scroll). */
+    private fun computeThumb(out: RectF): Boolean {
+        val max = maxScrollY()
+        if (max <= 0 || height <= 0) return false
+        val trackTop = dp(4f).toFloat()
+        val trackHeight = (height - dp(8f)).toFloat()
+        if (trackHeight <= 0f) return false
+        val ratio = height.toFloat() / contentHeight().toFloat()
+        val thumbH = (trackHeight * ratio)
+            .coerceIn(dp(44f).toFloat(), trackHeight)
+        val frac = scrollY.toFloat() / max.toFloat()
+        val top = trackTop + frac.coerceIn(0f, 1f) * (trackHeight - thumbH)
+        val w = if (draggingThumb) dp(10f) else dp(6f)
+        out.set(
+            (width - dp(4f) - w).toFloat(), top,
+            (width - dp(4f)).toFloat(), top + thumbH
+        )
+        return true
+    }
+
+    /** Arrasta o polegar pra posição y da tela (centro do polegar). */
+    private fun dragThumbTo(y: Float) {
+        val max = maxScrollY()
+        if (max <= 0) return
+        if (!computeThumb(thumbRect)) return
+        val trackTop = dp(4f).toFloat()
+        val trackHeight = (height - dp(8f)).toFloat()
+        val usable = trackHeight - thumbRect.height()
+        if (usable <= 0f) return
+        val top = (y - dragGrabOffset).coerceIn(trackTop, trackTop + usable)
+        val frac = (top - trackTop) / usable
+        // Só muda o scroll: destaque da faixa visível acompanha pelo
+        // listener de scroll da Activity, sem custo por linha.
+        scrollTo(scrollX, (frac * max).toInt())
+        invalidate()
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        if (t != oldt) showScrollbar()
+    }
 
     /** Largura atual da calha de números (px), pra conta do caber. */
     fun gutterWidthPx(): Int {
@@ -235,6 +341,53 @@ class CodeEditText @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        // Barra de rolagem: faixa generosa só na borda direita (28dp).
+        // Fora dela, o toque é do código/cursor, sem interferência.
+        if (event.pointerCount == 1 && maxScrollY() > 0) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (event.x >= width - dp(28f) &&
+                        computeThumb(thumbRect)
+                    ) {
+                        draggingThumb = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        showScrollbar()
+                        // Pegou no polegar: mantém onde pegou. Tocou na
+                        // faixa fora dele: pula pra lá e já arrasta.
+                        dragGrabOffset = if (event.y in
+                            (thumbRect.top - dp(12f))..(thumbRect.bottom + dp(12f))
+                        ) {
+                            (event.y - thumbRect.top)
+                                .coerceIn(0f, thumbRect.height())
+                        } else {
+                            thumbRect.height() / 2f
+                        }
+                        dragThumbTo(event.y)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (draggingThumb) {
+                        dragThumbTo(event.y)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (draggingThumb) {
+                        draggingThumb = false
+                        parent?.requestDisallowInterceptTouchEvent(false)
+                        showScrollbar()
+                        invalidate()
+                        return true
+                    }
+                }
+            }
+        } else if (draggingThumb &&
+            event.actionMasked == MotionEvent.ACTION_POINTER_DOWN
+        ) {
+            draggingThumb = false
+            showScrollbar()
+        }
         tapDetector.onTouchEvent(event)
         if (event.pointerCount >= 2) {
             // Pinça: consome o gesto pra não mover cursor/seleção junto.
@@ -312,5 +465,63 @@ class CodeEditText @JvmOverloads constructor(
             }
         }
         super.onDraw(canvas)
+        drawScrollbar(canvas)
+    }
+
+    private fun drawScrollbar(canvas: Canvas) {
+        if (scrollbarAlpha <= 0f && !draggingThumb) return
+        if (!computeThumb(thumbRect)) return
+        val a = if (draggingThumb) 1f else scrollbarAlpha
+        // Canvas vem deslocado pelo scroll: soma scrollX/scrollY.
+        val ox = scrollX.toFloat()
+        val oy = scrollY.toFloat()
+        // Trilha discreta
+        trackPaint.alpha = (a * 40).toInt()
+        val trackW = dp(6f).toFloat()
+        canvas.drawRoundRect(
+            ox + width - dp(4f) - trackW, oy + dp(4f),
+            ox + width - dp(4f), oy + height - dp(4f),
+            trackW / 2f, trackW / 2f, trackPaint
+        )
+        // Polegar proporcional ao tamanho do arquivo
+        thumbPaint.alpha = (a * if (draggingThumb) 255 else 190).toInt()
+        val r = thumbRect.width() / 2f
+        canvas.drawRoundRect(
+            ox + thumbRect.left, oy + thumbRect.top,
+            ox + thumbRect.right, oy + thumbRect.bottom,
+            r, r, thumbPaint
+        )
+        // Balão com a linha atual durante o arrasto
+        if (draggingThumb) {
+            val l = layout
+            val line = if (l != null) {
+                val visual = l.getLineForVertical(scrollY)
+                logicalLineForOffset(l.getLineStart(visual))
+            } else 1
+            val label = "Ln " + line + " / " + logicalLineCount()
+            bubbleTextPaint.textSize = dp(14f).toFloat()
+            val textW = bubbleTextPaint.measureText(label)
+            val bw = textW + dp(28f)
+            val bh = dp(40f).toFloat()
+            val right = ox + width - dp(24f)
+            val centerY = oy + (thumbRect.top + thumbRect.bottom) / 2f
+            val top = (centerY - bh / 2f)
+                .coerceIn(oy + dp(4f), oy + height - bh - dp(4f))
+            bubbleRect.set(right - bw, top, right, top + bh)
+            bubblePaint.alpha = 235
+            val br = dp(20f).toFloat()
+            canvas.drawRoundRect(bubbleRect, br, br, bubblePaint)
+            val baseline = top + bh / 2f -
+                (bubbleTextPaint.descent() + bubbleTextPaint.ascent()) / 2f
+            canvas.drawText(
+                label, right - bw / 2f, baseline, bubbleTextPaint
+            )
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(hideRunnable)
+        removeCallbacks(fadeRunnable)
+        super.onDetachedFromWindow()
     }
 }

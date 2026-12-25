@@ -4,8 +4,18 @@ Gerenciador de arquivos + editor de código num app só,
 nas cores azul/preto. Feito pra mexer nos bots (JS) direto do celular, sem ficar
 trocando de app.
 
-**Criador: Benny** • Versão 3.6.0
+**Criador: Benny** • Versão 3.7.0
 
+> **v3.7.0** — **Barra de rolagem rápida no editor**: na direita da
+> tela, um polegar proporcional ao tamanho do arquivo aparece ao rolar
+> e some depois de parado. Segurar e arrastar o polegar (ou tocar na
+> faixa da borda) vai e volta pelo código inteiro rapidinho, com
+> balãozinho mostrando a linha atual ("Ln 500 / 1200") durante o
+> arrasto. Funciona no "Caber na tela" e na quebra de linha, sem
+> travar em código gigante (o arrasto só muda a rolagem e o destaque
+> acompanha a faixa visível) e sem atrapalhar o toque no código —
+> a área do polegar é só a bordinha direita.
+>
 > **v3.6.0** — App com identidade própria: textos de entrada, avisos
 > e documentação sem menção a outros apps; só DustFiles, DustRadio
 > e DustMusic, criador Benny. Nenhuma mudança de comportamento.

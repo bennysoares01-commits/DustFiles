@@ -358,6 +358,8 @@ class EditorActivity : Activity() {
         editor.setSelection(selStart, selEnd)
         editor.post {
             editor.scrollTo(if (viewMode == MODE_FREE) editor.scrollX else 0, t.scrollY)
+            // mostra a barra de rolagem rápida um instante ao abrir a aba
+            editor.showScrollbar()
             // arquivo grande: colore a faixa onde a aba reabriu
             if (t.text.length > FULL_HIGHLIGHT_LIMIT) scheduleHighlight()
         }
