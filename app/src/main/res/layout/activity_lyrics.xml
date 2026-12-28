@@ -189,6 +189,7 @@
                 android:src="@drawable/ic_music" />
 
             <TextView
+                android:id="@+id/tvLyricsEmptyTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
@@ -199,11 +200,12 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/tvLyricsEmptyBody"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:gravity="center"
-                android:text="Se houver um arquivo .lrc com o mesmo nome ao lado da música, ou letra embutida no MP3, ela aparece aqui. Você também pode escrever a letra."
+                android:text="A letra sincronizada é buscada automaticamente. Se não achar, você pode escrever a letra."
                 android:textColor="#94A3B8"
                 android:textSize="14sp" />
 

@@ -28,8 +28,9 @@ import kotlin.math.abs
  * Tela de letra do DustMusic.
  *
  * Topo com mini capa, título, artista, progresso fino e tocar/pausar.
- * Letra .lrc com tempos: linha atual destacada em azul e maior, com
- * rolagem automática suave (pausa por alguns segundos se a pessoa
+ * Letra com tempos (.lrc ao lado ou sincronizada buscada online na
+ * LRCLIB e guardada em cache): linha atual destacada em azul e maior,
+ * com rolagem automática suave (pausa por alguns segundos se a pessoa
  * rolar na mão; tocar numa linha pula para aquele trecho).
  * Letra sem tempos (USLT/texto): destaque e rolagem proporcionais à
  * posição da música. Editar salva .lrc ao lado se der, senão cópia
@@ -47,6 +48,9 @@ class LyricsActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var container: LinearLayout
     private lateinit var emptyView: View
+    private lateinit var tvEmptyTitle: TextView
+    private lateinit var tvEmptyBody: TextView
+    private lateinit var btnAdd: Button
 
     private var resumed = false
     private var seeking = false
@@ -83,6 +87,9 @@ class LyricsActivity : Activity() {
         scroll = findViewById(R.id.lyricsScroll)
         container = findViewById(R.id.lyricsContainer)
         emptyView = findViewById(R.id.lyricsEmpty)
+        tvEmptyTitle = findViewById(R.id.tvLyricsEmptyTitle)
+        tvEmptyBody = findViewById(R.id.tvLyricsEmptyBody)
+        btnAdd = findViewById(R.id.btnLyricsAdd)
 
         val radius = 12f * resources.displayMetrics.density
         ivArt.outlineProvider = object : ViewOutlineProvider() {
@@ -99,8 +106,7 @@ class LyricsActivity : Activity() {
             .setOnClickListener { editLyrics() }
         findViewById<ImageButton>(R.id.btnLyricsDelete)
             .setOnClickListener { deleteLyrics() }
-        findViewById<Button>(R.id.btnLyricsAdd)
-            .setOnClickListener { editLyrics() }
+        btnAdd.setOnClickListener { editLyrics() }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -212,8 +218,20 @@ class LyricsActivity : Activity() {
 
     private fun loadLyrics(item: PlayItem) {
         loadingForId = item.id
+        // Aviso imediato: a busca online pode demorar alguns segundos.
+        lyrics = null
+        container.removeAllViews()
+        lineViews = emptyList()
+        scroll.visibility = View.GONE
+        emptyView.visibility = View.VISIBLE
+        tvEmptyTitle.text = "Buscando a letra..."
+        tvEmptyBody.text =
+            "Procurando a letra sincronizada desta música. " +
+                "Precisa de internet na primeira vez; depois fica guardada no aparelho."
+        btnAdd.visibility = View.GONE
+        val durationMs = PlayerService.durationMs().toLong()
         Thread {
-            val loaded = LyricsLoader.load(this, item)
+            val loaded = LyricsLoader.load(this, item, durationMs, true)
             runOnUiThread {
                 if (isFinishing || isDestroyed || shownItemId != item.id) {
                     return@runOnUiThread
@@ -232,8 +250,15 @@ class LyricsActivity : Activity() {
             lineViews = emptyList()
             scroll.visibility = View.GONE
             emptyView.visibility = View.VISIBLE
+            tvEmptyTitle.text = "Sem letra nesta música"
+            tvEmptyBody.text =
+                "Não achei a letra sincronizada desta música. Confira a " +
+                    "internet e se o título e o artista estão certos, ou " +
+                    "adicione a letra você mesmo."
+            btnAdd.visibility = View.VISIBLE
             return
         }
+        btnAdd.visibility = View.VISIBLE
         scroll.visibility = View.VISIBLE
         emptyView.visibility = View.GONE
         val density = resources.displayMetrics.density
@@ -398,13 +423,14 @@ class LyricsActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Apagar a letra?")
             .setMessage(
-                "Apaga a letra editada no app e o arquivo .lrc ao lado da " +
-                    "música, se houver. Letra embutida no MP3 continua no arquivo."
+                "Apaga a letra editada no app, o arquivo .lrc ao lado da " +
+                    "música e a cópia sincronizada guardada, se houver. " +
+                    "Letra embutida no MP3 continua no arquivo."
             )
             .setPositiveButton("Apagar") { _, _ ->
                 Thread {
                     LyricsLoader.delete(this, item)
-                    val remaining = LyricsLoader.load(this, item)
+                    val remaining = LyricsLoader.load(this, item, 0L, false)
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
                         lyrics = remaining

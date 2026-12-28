@@ -471,7 +471,7 @@ class NowPlayingActivity : Activity() {
         lyricPreviewForId = item.id
         tvLyricPreview.text = "Letra"
         Thread {
-            val lyrics = LyricsLoader.load(this, item)
+            val lyrics = LyricsLoader.load(this, item, 0L, false)
             runOnUiThread {
                 if (isFinishing || isDestroyed || shownItemId != item.id) {
                     return@runOnUiThread

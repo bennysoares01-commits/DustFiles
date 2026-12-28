@@ -4,8 +4,22 @@ Gerenciador de arquivos + editor de código num app só,
 nas cores azul/preto. Feito pra mexer nos bots (JS) direto do celular, sem ficar
 trocando de app.
 
-**Criador: Benny** • Versão 3.7.0
+**Criador: Benny** • Versão 3.8.0
 
+> **v3.8.0** — **Letra sincronizada acompanhando a música**: ao abrir
+> a letra no DustMusic, o app busca sozinho a letra com tempos numa
+> fonte pública gratuita (LRCLIB), usando título, artista, álbum e
+> duração da música. A linha atual fica destacada em azul e maior e a
+> tela rola junto com a música; tocar numa linha pula pra aquele
+> trecho, e rolar na mão pausa a rolagem automática por alguns
+> segundos. A letra achada fica guardada no aparelho, então nas
+> próximas vezes abre na hora e sem internet. Letra editada no app e
+> arquivo .lrc ao lado da música continuam valendo mais que a online;
+> apagar a letra também apaga a cópia guardada e não busca de novo
+> até adicionar outra. Se não achar letra (ou estiver sem internet na
+> primeira vez), aparece o aviso com a opção de adicionar a letra na
+> mão. Precisa de internet só na primeira busca de cada música.
+>
 > **v3.7.0** — **Barra de rolagem rápida no editor**: na direita da
 > tela, um polegar proporcional ao tamanho do arquivo aparece ao rolar
 > e some depois de parado. Segurar e arrastar o polegar (ou tocar na

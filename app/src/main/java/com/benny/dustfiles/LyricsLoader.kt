@@ -4,14 +4,20 @@ import android.content.Context
 import android.net.Uri
 import java.io.File
 import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Uma linha de letra; [timeMs] só existe em letra sincronizada (.lrc). */
 data class LyricLine(val timeMs: Long?, val text: String)
 
 /**
  * Letra carregada de uma música.
- * [source]: "local" (editada no app), "lrc" (arquivo ao lado) ou
- * "uslt" (embutida no MP3). [rawText] é o texto original, para editar.
+ * [source]: "local" (editada no app), "lrc" (arquivo ao lado),
+ * "online" (sincronizada, buscada na LRCLIB) ou "uslt" (embutida
+ * no MP3). [rawText] é o texto original, para editar.
  */
 data class Lyrics(
     val lines: List<LyricLine>,
@@ -25,22 +31,34 @@ data class Lyrics(
 
 /**
  * Fonte única de letra do DustMusic, usada pela prévia da tela cheia
- * e pela LyricsActivity. Sem busca online.
+ * e pela LyricsActivity.
  *
  * Ordem: letra editada no app (prefs dust_music) -> arquivo .lrc com
- * o mesmo nome ao lado da música -> letra embutida no ID3 (USLT).
- * Chamar [load] fora da thread principal (lê arquivo).
+ * o mesmo nome ao lado da música -> letra sincronizada online
+ * (LRCLIB, fonte pública gratuita, com cache no aparelho) -> letra
+ * embutida no ID3 (USLT). A online vem antes da embutida porque a
+ * embutida quase nunca tem tempos; com tempos, a tela destaca a
+ * linha atual e rola junto com a música.
+ * Chamar [load] fora da thread principal (lê arquivo e pode usar a
+ * internet quando [allowOnline] é true).
  */
 object LyricsLoader {
 
     private const val PREFS = "dust_music"
     private const val KEY_PREFIX = "dust_lyrics_"
+    private const val ONLINE_PREFIX = "dust_lyrics_online_"
+    private const val BLOCKED_PREFIX = "dust_lyrics_blocked_"
 
     private val TIME_TAG = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]")
     private val OFFSET_TAG = Regex("\\[offset:\\s*([+-]?\\d+)\\]", RegexOption.IGNORE_CASE)
     private val META_TAG = Regex("^\\[[a-zA-Z#]+:.*\\]\\s*")
 
-    fun load(context: Context, item: PlayItem): Lyrics? {
+    fun load(
+        context: Context,
+        item: PlayItem,
+        durationMs: Long = 0L,
+        allowOnline: Boolean = true
+    ): Lyrics? {
         // 1) Letra editada no app (vale mais que o arquivo).
         try {
             val local = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -68,7 +86,27 @@ object LyricsLoader {
             } catch (e: Exception) {
             }
         }
-        // 3) Letra embutida no ID3 (USLT), pelo caminho ou pelo URI.
+        // 3) Letra sincronizada online (cache primeiro; rede se permitido).
+        try {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(BLOCKED_PREFIX + item.id, false)) {
+                val cached = prefs.getString(ONLINE_PREFIX + item.id, null)
+                if (!cached.isNullOrBlank()) {
+                    parse(cached, "online")?.let { if (it.synced) return it }
+                }
+                if (allowOnline) {
+                    val fetched = fetchOnline(item, durationMs)
+                    if (fetched != null) {
+                        prefs.edit()
+                            .putString(ONLINE_PREFIX + item.id, fetched)
+                            .apply()
+                        parse(fetched, "online")?.let { return it }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+        }
+        // 4) Letra embutida no ID3 (USLT), pelo caminho ou pelo URI.
         try {
             val embedded = when {
                 path != null && File(path).isFile ->
@@ -93,6 +131,10 @@ object LyricsLoader {
      */
     fun save(context: Context, item: PlayItem, text: String): String {
         val clean = text.trim()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(BLOCKED_PREFIX + item.id)
+            .remove(ONLINE_PREFIX + item.id)
+            .apply()
         val path = localPath(item)
         if (path != null) {
             try {
@@ -116,13 +158,22 @@ object LyricsLoader {
     }
 
     /**
-     * Apaga a letra editada no app e o .lrc ao lado (se gravável).
+     * Apaga a letra editada no app, o .lrc ao lado (se gravável) e a
+     * cópia online em cache, bloqueando a busca online desta música
+     * até a pessoa editar/adicionar uma letra de novo.
      * Letra embutida no MP3 (USLT) não é apagada aqui; quem chama
      * recarrega e avisa se ela continuar aparecendo.
      * Retorna true se algo foi apagado.
      */
     fun delete(context: Context, item: PlayItem): Boolean {
         var removed = clearLocal(context, item.id)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.contains(ONLINE_PREFIX + item.id)) removed = true
+        // Sem bloquear, a busca online traria a letra de volta na hora.
+        prefs.edit()
+            .remove(ONLINE_PREFIX + item.id)
+            .putBoolean(BLOCKED_PREFIX + item.id, true)
+            .commit()
         val path = localPath(item)
         if (path != null) {
             try {
@@ -198,6 +249,150 @@ object LyricsLoader {
             .dropLastWhile { it.text.isBlank() }
         if (lines.none { it.text.isNotBlank() }) return null
         return Lyrics(lines, false, source, text.trim())
+    }
+
+
+    // ---------- letra sincronizada online (LRCLIB) ----------
+
+    /**
+     * Busca na LRCLIB (lrclib.net, base pública e gratuita de letras
+     * sincronizadas). Tenta a consulta exata (artista + título + álbum
+     * + duração) e depois a busca, escolhendo o resultado com tempos
+     * e duração mais perto. Retorna o texto .lrc, ou a letra sem
+     * tempos se só houver essa; null se não achar/sem internet.
+     */
+    private fun fetchOnline(item: PlayItem, durationMs: Long): String? {
+        val (artist, title) = cleanArtistTitle(item)
+        if (title.isBlank()) return null
+        val durationSec = if (durationMs > 0) durationMs / 1000 else 0L
+        // 1) Consulta exata.
+        if (artist.isNotBlank()) {
+            val query = StringBuilder("https://lrclib.net/api/get?")
+            query.append("artist_name=").append(enc(artist))
+            query.append("&track_name=").append(enc(title))
+            if (item.album.isNotBlank() &&
+                !item.album.equals("<unknown>", true)
+            ) {
+                query.append("&album_name=").append(enc(item.album.trim()))
+            }
+            if (durationSec > 0) query.append("&duration=").append(durationSec)
+            val exact = httpGetJson(query.toString()) as? JSONObject
+            lyricsFromJson(exact)?.let { return it }
+            val cachedUrl = query.toString()
+                .replace("/api/get?", "/api/get-cached?")
+            val cached = httpGetJson(cachedUrl) as? JSONObject
+            lyricsFromJson(cached)?.let { return it }
+        }
+        // 2) Busca (pega título/artista um pouco diferentes do arquivo).
+        val searchUrl = "https://lrclib.net/api/search?track_name=" +
+            enc(title) +
+            if (artist.isNotBlank()) "&artist_name=" + enc(artist) else ""
+        val results = httpGetJson(searchUrl) as? JSONArray ?: return null
+        var bestSynced: String? = null
+        var bestDiff = Long.MAX_VALUE
+        var firstPlain: String? = null
+        for (i in 0 until results.length()) {
+            val obj = results.optJSONObject(i) ?: continue
+            if (obj.optBoolean("instrumental", false)) continue
+            val synced = obj.optString("syncedLyrics", "")
+            val plain = obj.optString("plainLyrics", "")
+            if (firstPlain == null && plain.isNotBlank()) firstPlain = plain
+            if (synced.isBlank()) continue
+            val diff = if (durationSec > 0) {
+                kotlin.math.abs(obj.optLong("duration", 0L) - durationSec)
+            } else 0L
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestSynced = synced
+            }
+        }
+        // Duração muito longe provavelmente é outra versão da música.
+        if (bestSynced != null && (durationSec == 0L || bestDiff <= 15L)) {
+            return bestSynced
+        }
+        if (firstPlain != null) return firstPlain
+        // 3) Último recurso: letra sem tempos de outra fonte pública.
+        if (artist.isNotBlank()) {
+            val plainUrl = "https://api.lyrics.ovh/v1/" +
+                enc(artist).replace("+", "%20") + "/" +
+                enc(title).replace("+", "%20")
+            val obj = httpGetJson(plainUrl) as? JSONObject
+            val plain = obj?.optString("lyrics", "") ?: ""
+            if (plain.isNotBlank()) return plain
+        }
+        return null
+    }
+
+    private fun lyricsFromJson(obj: JSONObject?): String? {
+        if (obj == null || obj.optBoolean("instrumental", false)) return null
+        val synced = obj.optString("syncedLyrics", "")
+        if (synced.isNotBlank()) return synced
+        val plain = obj.optString("plainLyrics", "")
+        return plain.ifBlank { null }
+    }
+
+    private fun httpGetJson(url: String): Any? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            conn.setRequestProperty(
+                "User-Agent",
+                "DustFiles v3.8.0 (app de musica do Benny)"
+            )
+            if (conn.responseCode != 200) return null
+            val text = conn.inputStream.bufferedReader(Charsets.UTF_8)
+                .use { it.readText() }
+            val trimmed = text.trim()
+            when {
+                trimmed.startsWith("{") -> JSONObject(trimmed)
+                trimmed.startsWith("[") -> JSONArray(trimmed)
+                else -> null
+            }
+        } catch (e: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun enc(value: String): String =
+        URLEncoder.encode(value, "UTF-8")
+
+    /**
+     * Limpa título/artista do arquivo para a busca: tira extensão,
+     * número da faixa, "(Official Video)", "[Audio]", "feat. ..." e
+     * separa "Artista - Título" quando o artista veio vazio/desconhecido.
+     */
+    private fun cleanArtistTitle(item: PlayItem): Pair<String, String> {
+        var title = item.title.trim()
+        var artist = item.subtitle.trim()
+        title = title.replace(
+            Regex("(?i)\\.(mp3|m4a|aac|ogg|opus|flac|wav)$"), ""
+        )
+        if ((artist.isBlank() || artist.equals("<unknown>", true)) &&
+            title.contains(" - ")
+        ) {
+            val parts = title.split(" - ", limit = 2)
+            artist = parts[0].trim()
+            title = parts[1].trim()
+        }
+        title = title.replace(Regex("^\\d{1,3}[\\s._-]+"), "")
+        title = title.replace(
+            Regex(
+                "(?i)\\s*[\\(\\[][^\\)\\]]*(official|video|audio|" +
+                    "lyric|letra|visualizer|clipe|hd|4k)[^\\)\\]]*[\\)\\]]"
+            ), ""
+        )
+        title = title.replace(
+            Regex("(?i)\\s+(feat\\.?|ft\\.?|part\\.?)\\s+.*$"), ""
+        )
+        artist = artist.replace(
+            Regex("(?i)\\s+(feat\\.?|ft\\.?|part\\.?)\\s+.*$"), ""
+        )
+        if (artist.equals("<unknown>", true)) artist = ""
+        return artist.trim() to title.trim()
     }
 
     // ---------- ID3 USLT ----------
